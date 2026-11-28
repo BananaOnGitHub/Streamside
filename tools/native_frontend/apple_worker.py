@@ -56,7 +56,7 @@ def main():
     run(['xcrun','clang']+common+['-c','tests/native_frontend/abi_calls.c','-o','output/apple-abi.o'])
     binary='output/StreamsideNativeProof'
     run(['xcrun','swiftc','-target','arm64-apple-ios16.4','-sdk',sdk,'-emit-library','-o',binary]+objects+
-        ['-framework','SwiftUI','-framework','UIKit','-framework','Foundation','-framework','Combine','-framework','ImageIO','-framework','CoreHaptics','-framework','AVFAudio','-framework','CoreMedia','-framework','CoreVideo','-framework','CoreImage','-framework','WebKit','-framework','QuickLook',
+        ['-framework','SwiftUI','-framework','UIKit','-framework','Foundation','-framework','Combine','-framework','ImageIO','-framework','CoreHaptics','-framework','AVFAudio','-framework','CoreMedia','-framework','CoreVideo','-framework','CoreImage','-framework','CoreGraphics','-framework','QuartzCore','-framework','WebKit','-framework','QuickLook',
          '-Xlinker','-install_name','-Xlinker','@rpath/StreamsideNativeProof.framework/StreamsideNativeProof',
          '-Xlinker','-rpath','-Xlinker','/usr/lib/swift','-Xlinker','-dead_strip'], label='Link native interoperability and SwiftUI framework')
     run(['codesign','--force','--sign','-','--timestamp=none',binary])
@@ -167,7 +167,7 @@ def run_window_ownership(root, output, config, run):
     run(['xcrun','clang','-target',architecture+'-apple-ios16.4-simulator','-isysroot',simulator_sdk,
          '-fblocks','-Wall','-Wextra','-Werror','-DSSN_NATIVE=1','-Inative','-Igenerated',
          'native/SSNPlayback.m','tests/native_frontend/playback_test.m','-framework','UIKit','-framework','Foundation',
-         '-framework','AVFAudio','-framework','CoreMedia','-framework','CoreVideo','-framework','CoreImage','-o',str(playback_bundle/'PlaybackTest')])
+         '-framework','AVFAudio','-framework','CoreMedia','-framework','CoreVideo','-framework','CoreImage','-framework','CoreGraphics','-framework','QuartzCore','-o',str(playback_bundle/'PlaybackTest')])
     run(['codesign','--force','--sign','-','--timestamp=none',str(playback_bundle)])
     launch_bundle=stage/'LaunchTest.app';launch_bundle.mkdir()
     launch_id='dev.streamside.launchtest'

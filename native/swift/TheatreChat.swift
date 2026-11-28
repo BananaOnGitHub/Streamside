@@ -13,6 +13,7 @@ struct TheatreChat: View {
     @StateObject private var avatars: ChatAvatars
     @StateObject private var art = ChatArtworkStore()
     @State private var cheers = ChatCheerCatalogue()
+    @State private var cheersResolved = false
     let resolveCheers: @MainActor () async -> ChatCheerCatalogue
 
     init(channel: String?, images: ChannelImageCache, resolveAvatar: @escaping ChatAvatars.Resolver,
@@ -30,7 +31,8 @@ struct TheatreChat: View {
             StreamChatTranscript(timeline: $timeline, statusText: statusText, listening: status == .listening,
                                  avatars: avatars.images, requestAvatars: avatars.updateVisible,
                                  dismissKeyboard: { composerFocused = false }, catalogue: cheers,
-                                 artwork: art.images, requestArtwork: art.update, artworkActive: channel != nil)
+                                 catalogueReady: cheersResolved, artwork: art.images, failedArtwork: art.failed,
+                                 requestArtwork: art.update, artworkActive: channel != nil)
             ChatComposer(available: canSend, focus: $composerFocused, send: send)
                 .layoutPriority(1)
         }
@@ -40,7 +42,7 @@ struct TheatreChat: View {
         .task(id: channel) {
             guard channel != nil else { return }
             let catalogue = await resolveCheers()
-            if !Task.isCancelled { cheers = catalogue }
+            if !Task.isCancelled { cheers = catalogue; cheersResolved = true }
         }
         .task(id: channel) {
             let id = UUID()
@@ -76,7 +78,9 @@ struct StreamChatTranscript: View {
     let requestAvatars: ([UInt32]) -> Void
     let dismissKeyboard: () -> Void
     var catalogue = ChatCheerCatalogue()
+    var catalogueReady = true
     var artwork: [ChatArtworkRequest: ChatArtwork] = [:]
+    var failedArtwork: Set<ChatArtworkRequest> = []
     var requestArtwork: ([ChatArtworkRequest]) -> Void = { _ in }
     var artworkActive = false
     @Environment(\.colorScheme) private var colorScheme
@@ -113,6 +117,7 @@ struct StreamChatTranscript: View {
         .contentShape(Rectangle())
         .simultaneousGesture(TapGesture().onEnded { dismissKeyboard() })
         .onChange(of: catalogue) { _ in updateArtwork() }
+        .onChange(of: catalogueReady) { _ in updateArtwork() }
         .onChange(of: colorScheme) { _ in updateArtwork() }
         .onChange(of: timeline.messages) { _ in updateArtwork() }
         .onChange(of: artworkActive) { _ in updateArtwork() }
@@ -281,9 +286,22 @@ struct StreamChatTranscript: View {
         return HStack(alignment: .top, spacing: 6) {
             avatar(message.userID.flatMap { avatars[$0] })
             let parts = ChatRichText.parts(message, catalogue: catalogue, dark: colorScheme == .dark)
-            if parts.contains(where: { $0.artwork != nil }) {
+            if message.bits > 0 && !catalogueReady {
+                // Until themed metadata arrives we cannot identify a cheer
+                // token reliably. Keep normal chat live, reserve a neutral
+                // body slot for this rare row, and expose its original text
+                // to accessibility rather than flashing unparsed cheer text.
+                HStack(spacing: 4) {
+                    Text(verbatim: message.author + ":").bold().foregroundColor(color)
+                    RoundedRectangle(cornerRadius: 4).fill(Color.secondary.opacity(0.12))
+                        .frame(width: 66, height: 18)
+                }.font(.subheadline)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .accessibilityElement(children: .ignore)
+                    .accessibilityLabel(Text(verbatim: message.author + ": " + message.body))
+            } else if parts.contains(where: { $0.artwork != nil }) {
                 ChatRichRow(author: message.author, authorColor: color, parts: parts, images: artwork,
-                            animate: artworkActive && isArtworkVisible(message.id))
+                            failed: failedArtwork, animate: artworkActive && isArtworkVisible(message.id))
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .accessibilityElement(children: .ignore)
                     .accessibilityLabel(Text(verbatim: message.author + ": " + message.body))

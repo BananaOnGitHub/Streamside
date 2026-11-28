@@ -71,6 +71,7 @@ actor ChatArtworkLoader {
 @MainActor
 final class ChatArtworkStore: ObservableObject {
     @Published private(set) var images: [ChatArtworkRequest: ChatArtwork] = [:]
+    @Published private(set) var failed: Set<ChatArtworkRequest> = []
     private let loader = ChatArtworkLoader()
     private var wanted: [ChatArtworkRequest] = []
     private var attempted: [ChatArtworkRequest: TimeInterval] = [:]
@@ -99,11 +100,11 @@ final class ChatArtworkStore: ObservableObject {
                 guard active, !Task.isCancelled else { break }
                 attempted[key] = ProcessInfo.processInfo.systemUptime
                 order.removeAll { $0 == key }; order.append(key)
-                if let art { images[key] = art; SSNChatArtEvent(art.image.images == nil ? 4 : 5) }
-                else { SSNChatArtEvent(6) }
+                if let art { failed.remove(key); images[key] = art; SSNChatArtEvent(art.image.images == nil ? 4 : 5) }
+                else { failed.insert(key); SSNChatArtEvent(6) }
                 while order.count > 96 || images.values.reduce(0, { $0 + $1.cost }) > 12 * 1024 * 1024 {
                     let evicted = order.removeFirst()
-                    images.removeValue(forKey: evicted)
+                    images.removeValue(forKey: evicted); failed.remove(evicted)
                     // Keep a short suppression for a visible but evicted asset.
                     if !wanted.contains(evicted) { attempted.removeValue(forKey: evicted) }
                 }
@@ -125,21 +126,30 @@ final class ChatInlineImageView: UIImageView {
 }
 
 struct ChatAnimatedArtwork: UIViewRepresentable {
-    let artwork: ChatArtwork
+    let artwork: ChatArtwork?
+    let original: String
+    let failed: Bool
     let animate: Bool
     let displaySize: CGSize
     func makeUIView(context: Context) -> ChatInlineImageView {
         let view = ChatInlineImageView()
         view.contentMode = .scaleAspectFit
         view.clipsToBounds = true
+        view.isAccessibilityElement = true
+        view.accessibilityTraits = .image
+        view.accessibilityIdentifier = "chat.artwork-slot"
         return view
     }
     func sizeThatFits(_ proposal: ProposedViewSize, uiView: ChatInlineImageView, context: Context) -> CGSize? {
         displaySize
     }
     func updateUIView(_ view: ChatInlineImageView, context: Context) {
-        let image = animate ? artwork.image : artwork.first
+        let image = artwork.map { animate ? $0.image : $0.first }
         if view.image !== image { view.image = image }
+        view.backgroundColor = artwork == nil ? UIColor.secondaryLabel.withAlphaComponent(failed ? 0.20 : 0.10) : .clear
+        view.layer.cornerRadius = artwork == nil ? 4 : 0
+        view.accessibilityLabel = original
+        view.accessibilityValue = artwork != nil ? "Artwork loaded" : (failed ? "Artwork unavailable" : "Artwork pending")
     }
     static func dismantleUIView(_ view: ChatInlineImageView, coordinator: ()) {
         view.stopAnimating(); view.image = nil
@@ -184,6 +194,7 @@ struct ChatRichRow: View {
     let authorColor: Color
     let parts: [ChatRichText.Part]
     let images: [ChatArtworkRequest: ChatArtwork]
+    var failed: Set<ChatArtworkRequest> = []
     let animate: Bool
     @ScaledMetric(relativeTo: .subheadline) private var iconHeight: CGFloat = 23
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -200,28 +211,22 @@ struct ChatRichRow: View {
                 case .emote(let original, let art):
                     icon(art, original: original)
                 case .cheer(let original, let amount, let rgb, let art):
-                    if images[art] != nil {
-                        HStack(spacing: 2) {
-                            icon(art, original: original)
-                            Text(verbatim: String(amount)).bold().foregroundColor(Color(red: Double((rgb >> 16) & 255) / 255,
-                                green: Double((rgb >> 8) & 255) / 255, blue: Double(rgb & 255) / 255))
-                        }.fixedSize()
-                    } else {
-                        Text(verbatim: original).bold().foregroundColor(Color(red: Double((rgb >> 16) & 255) / 255,
+                    HStack(spacing: 2) {
+                        icon(art, original: original)
+                        Text(verbatim: String(amount)).bold().foregroundColor(Color(red: Double((rgb >> 16) & 255) / 255,
                             green: Double((rgb >> 8) & 255) / 255, blue: Double(rgb & 255) / 255))
-                    }
+                    }.fixedSize()
                 }
             }
         }.font(.subheadline)
     }
     @ViewBuilder private func icon(_ key: ChatArtworkRequest, original: String) -> some View {
-        if let art = images[key] {
-            let ratio = max(0.25, min(4, art.first.size.width / max(1, art.first.size.height)))
-            let size = CGSize(width: iconHeight * ratio, height: iconHeight)
-            ChatAnimatedArtwork(artwork: art, animate: animate && !reduceMotion, displaySize: size)
-                .frame(width: size.width, height: size.height)
-                .clipped()
-                .accessibilityLabel(Text(verbatim: original))
-        } else { Text(verbatim: original) }
+        let art = images[key]
+        let hint = key.reservedAspectRatio.isFinite && key.reservedAspectRatio > 0 ? key.reservedAspectRatio : 1
+        let ratio = max(0.25, min(4, art.map { $0.first.size.width / max(1, $0.first.size.height) } ?? CGFloat(hint)))
+        let size = CGSize(width: iconHeight * ratio, height: iconHeight)
+        ChatAnimatedArtwork(artwork: art, original: original, failed: failed.contains(key), animate: animate && !reduceMotion, displaySize: size)
+            .frame(width: size.width, height: size.height)
+            .clipped()
     }
 }

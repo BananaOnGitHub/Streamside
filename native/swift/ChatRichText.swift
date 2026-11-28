@@ -9,6 +9,9 @@ struct ChatEmoteSpan: Equatable, Sendable {
 struct ChatArtworkRequest: Hashable, Sendable {
     let animated: URL?
     let still: URL?
+    // Twitch assets have square display slots; future providers can supply
+    // known dimensions here before a network fetch completes.
+    var reservedAspectRatio: Double = 1
     static func allowed(_ url: URL) -> Bool {
         guard let parts = URLComponents(url: url, resolvingAgainstBaseURL: false),
               parts.scheme == "https", parts.user == nil, parts.password == nil,

@@ -2,6 +2,8 @@
 #import "SSNAdBlock.h"
 #import <AVFAudio/AVFAudio.h>
 #import <CoreMedia/CMTime.h>
+#import <CoreVideo/CoreVideo.h>
+#import <CoreImage/CoreImage.h>
 #include "SSNPlaybackRequest.h"
 #include "SSNIntegration.h"
 #include "SSNCore.h"
@@ -127,6 +129,8 @@ static void reportPlayback(void) {
 
 @implementation SSNPlayback {
     UIView *_view,*_playerView;
+    UIImageView *_pausedFrameView;
+    CIContext *_pauseImageContext;
     NSString *_channel,*_preferredQuality,*_appliedQuality;
     NSArray *_qualities;
     BOOL _qualitySupported,_qualityReady,_latencySupported,_lowLatency;
@@ -183,12 +187,55 @@ static void reportPlayback(void) {
     if(_player) ((void(*)(id,SEL,BOOL))objc_msgSend)(_player,ss("setMuted:"),_muted);
     [self observeMute];reportPlayback();
 }
+// Capture a single displayed frame (never decoded-frame polling). The
+// SDK owns its original surface and can still be completing an asynchronous
+// playlist/quality transition when pause() returns. A separate opaque image
+// freezes the *presented* pixels regardless of subsequent SDK state changes.
+- (CVPixelBufferRef)copyPauseBuffer {
+    Class layerClass=NSClassFromString(@"IVSPlayerLayer");
+    if(!layerClass||!method_is(NSClassFromString(@"IVSPlayerView"),"playerLayer","@16@0:8",false)||
+       !method_is(layerClass,"copyDisplayedPixelBuffer","^{__CVBuffer=}16@0:8",false)) return NULL;
+    id layer=m0(_playerView,"playerLayer");
+    if(![layer isKindOfClass:layerClass]) return NULL;
+    return ((CVPixelBufferRef(*)(id,SEL))objc_msgSend)(layer,ss("copyDisplayedPixelBuffer"));
+}
+- (void)clearPausedFrame {
+    [_pausedFrameView removeFromSuperview];[_pausedFrameView release];_pausedFrameView=nil;
+}
+- (void)freezeAndPause:(BOOL)pauseNow {
+    if(_pausedFrameView) { if(pauseNow) v0(_player,"pause");return; }
+    CVPixelBufferRef buffer=[self copyPauseBuffer];
+    if(pauseNow) v0(_player,"pause");
+    _pausedFrameView=[[UIImageView alloc] initWithFrame:_view.bounds];
+    _pausedFrameView.autoresizingMask=UIViewAutoresizingFlexibleWidth|UIViewAutoresizingFlexibleHeight;
+    _pausedFrameView.backgroundColor=UIColor.blackColor;_pausedFrameView.contentMode=UIViewContentModeScaleAspectFit;
+    _pausedFrameView.userInteractionEnabled=NO;_pausedFrameView.accessibilityElementsHidden=YES;
+    if(buffer) {
+        CIImage *image=[CIImage imageWithCVPixelBuffer:buffer];
+        CGRect extent=image.extent;
+        CGFloat longest=fmax(extent.size.width,extent.size.height);
+        if(isfinite(longest)&&longest>0) {
+            // Cap the single in-memory still to 1920px on its long edge.
+            if(longest>1920) image=[image imageByApplyingTransform:CGAffineTransformMakeScale(1920/longest,1920/longest)];
+            if(!_pauseImageContext) _pauseImageContext=[[CIContext contextWithOptions:@{kCIContextCacheIntermediates:@NO}] retain];
+            CGColorSpaceRef color=CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
+            CGImageRef still=[_pauseImageContext createCGImage:image fromRect:CGRectIntegral(image.extent)
+                                     format:kCIFormatRGBA8 colorSpace:color deferred:NO];
+            CGColorSpaceRelease(color);
+            if(still) { _pausedFrameView.image=[UIImage imageWithCGImage:still];CGImageRelease(still); }
+        }
+        CVPixelBufferRelease(buffer);
+    }
+    // No captured frame is possible before the first display or during some
+    // source transitions. A black shield is safer than showing advancing video.
+    [_view addSubview:_pausedFrameView];
+}
 - (void)setPaused:(BOOL)paused {
     NSAssert(NSThread.isMainThread,@"Playback controls belong to the main thread");
     if(_paused==paused) return;_paused=paused;
     if(!_opened||!_foreground||!_player) return;
-    if(paused) { v0(_player,"pause");[self setPhase:8 error:0]; }
-    else { _deadline=NSProcessInfo.processInfo.systemUptime+30;v0(_player,"play");[self setPhase:2 error:0]; }
+    if(paused) { [self freezeAndPause:YES];[self setPhase:8 error:0]; }
+    else { [self clearPausedFrame];_deadline=NSProcessInfo.processInfo.systemUptime+30;v0(_player,"play");[self setPhase:2 error:0]; }
 }
 - (instancetype)initWithChannel:(NSString *)channel { return [self initWithChannel:channel preview:NO]; }
 - (instancetype)initWithChannel:(NSString *)channel preview:(BOOL)preview {
@@ -206,6 +253,7 @@ static void reportPlayback(void) {
 }
 - (void)releaseMedia {
     _generation++;_preparingAudio=NO;_qualityReady=NO;_qualitySupported=NO;_latencySupported=NO;_nextLatencySample=0;
+    [self clearPausedFrame];[_pauseImageContext release];_pauseImageContext=nil;
     [_qualities release];_qualities=nil;
     [_appliedQuality release];_appliedQuality=nil;
     ssn_adblock_end(_adblockLease);_adblockLease=0;
@@ -336,6 +384,7 @@ static void reportPlayback(void) {
     ssn_playback_event(2);[self setPhase:2 error:0];
     _deadline=NSProcessInfo.processInfo.systemUptime+30;
     v1(_player,"load:",source);
+    if(_paused) [self freezeAndPause:NO];
 }
 - (void)tick:(NSTimer *)timer {
     (void)timer;
@@ -365,7 +414,13 @@ static void reportPlayback(void) {
     if(state>=1&&state<=3) { _qualityReady=YES;[self syncQualities]; }
     // A user pause is not a stalled load. Authorization continues to be checked
     // above, but there is no playback deadline or automatic READY-state play.
-    if(_paused) { if(_phase!=8) [self setPhase:8 error:0];return; }
+    if(_paused) {
+        // Recheck *after* quality synchronization: an SDK transition may
+        // have restarted buffering or playing in spite of the local intent.
+        NSInteger current=((NSInteger(*)(id,SEL))objc_msgSend)(_player,ss("state"));
+        [self freezeAndPause:current==2||current==3];
+        if(_phase!=8) [self setPhase:8 error:0];return;
+    }
     if(state==1) v0(_player,"play");
     if(state==3) {
         if(!_wasPlaying) { _wasPlaying=YES;ssn_playback_event(3);[self setPhase:3 error:0]; }

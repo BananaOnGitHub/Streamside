@@ -60,6 +60,15 @@ class AccountAdapterAdmission(unittest.TestCase):
                 plan=copy.deepcopy(self.plan);plan['objc_services'][name]['encoding']='v16@0:8'
                 with self.assertRaises(ValueError):validate_abi(self.images,plan)
 
+    def test_pause_frame_selectors_match_public_pixel_buffer_abi(self):
+        for name, encoding in [('playback_IVSPlayerView_playerLayer','@16@0:8'),
+                               ('playback_IVSPlayerLayer_copyDisplayedPixelBuffer','^{__CVBuffer=}16@0:8')]:
+            self.assertEqual(self.plan['objc_services'][name]['encoding'],encoding)
+            for key, value in [('encoding','v16@0:8'),('bytes','00'*16)]:
+                with self.subTest(name=name,key=key):
+                    plan=copy.deepcopy(self.plan);plan['objc_services'][name][key]=value
+                    with self.assertRaises(ValueError):validate_abi(self.images,plan)
+
     def test_all_native_adapter_literal_dependencies_are_admitted(self):
         names=set()
         for filename in ['SSNProfileRequest.c','SSNContentLabels.c','SSNAccount.c','SSNFeed.c','SSNPlaybackRequest.c','SSNIntegration.c']:

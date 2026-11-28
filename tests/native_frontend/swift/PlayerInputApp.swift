@@ -389,6 +389,7 @@ private struct ChatReadingFixture: View {
     }()
     @State private var latest = 60
     @State private var deliveryPending = false
+    @State private var squareLoaded = false
     @FocusState private var composerFocused: Bool
     @State private var controlsVisible = true
     @State private var infoProgress = 0.0
@@ -397,7 +398,9 @@ private struct ChatReadingFixture: View {
 
     nonisolated private static func fixtureCatalogue() -> ChatCheerCatalogue {
         var catalogue = ChatCheerCatalogue()
-        catalogue.merge(["groups": [["prefix": "Themed", "template": "https://d3aqoihi2n8ty8.cloudfront.net/actions/PREFIX/BACKGROUND/ANIMATION/TIER/SCALE.EXTENSION", "tiers": [1, 100]]],
+        let template = "https://d3aqoihi2n8ty8.cloudfront.net/actions/PREFIX/BACKGROUND/ANIMATION/TIER/SCALE.EXTENSION"
+        catalogue.merge(["groups": [["prefix": "Themed", "template": template, "tiers": [1, 100]],
+                                     ["prefix": "Square", "template": template, "tiers": [1, 100]]],
                          "colors": [["bits": 100, "color": "#9C3EE8"]]])
         return catalogue
     }
@@ -423,20 +426,41 @@ private struct ChatReadingFixture: View {
               let darkCheer = catalogue.cheer("Themed100", dark: true)?.2 else { return [:] }
         return [key: art, darkKey: art, cheer: still, darkCheer: still]
     }()
+    private let squareArt: [ChatArtworkRequest: ChatArtwork] = {
+        let size = CGSize(width: 24, height: 24)
+        let source = UIGraphicsImageRenderer(size: size).image { context in
+            context.cgContext.setFillColor(UIColor.green.cgColor)
+            context.cgContext.fill(CGRect(origin: .zero, size: size))
+        }
+        guard let png = source.pngData(), let square = ChatArtworkLoader.decode(png),
+              square.first.size.width == square.first.size.height else { return [:] }
+        var result: [ChatArtworkRequest: ChatArtwork] = [:]
+        for dark in [true, false] {
+            guard let emote = ChatArtworkRequest.emote("fixture_square", dark: dark),
+                  let cheer = ChatReadingFixture.fixtureCatalogue().cheer("Square100", dark: dark)?.2 else { return [:] }
+            result[emote] = square; result[cheer] = square
+        }
+        return result
+    }()
+    private var displayedArtwork: [ChatArtworkRequest: ChatArtwork] {
+        squareLoaded ? richArt.merging(squareArt) { _, new in new } : richArt
+    }
 
     var body: some View {
         VStack(spacing: 0) {
             HStack(spacing: 18) {
                 Button("Toggle controls") { controlsVisible.toggle() }
                     .accessibilityValue(composerFocused ? "Editing chat" : "Reading chat")
-                Button(deliveryPending ? "Confirm delivery" : "Receive 3 messages") {
+                Button(deliveryPending ? "Confirm delivery" : latest == 72 && !squareLoaded ? "Load artwork" : "Receive 3 messages") {
                     if deliveryPending {
                         deliveryPending = false
+                    } else if latest == 72 && !squareLoaded {
+                        squareLoaded = true
                     } else {
                         timeline.apply(Self.messages((latest + 1)...(latest + 3)))
                         latest += 3
                     }
-                }.accessibilityValue(richArt.isEmpty ? "Artwork fixture failed" : "Animated variable-aspect artwork ready")
+                }.accessibilityValue((richArt.isEmpty || squareArt.isEmpty) ? "Artwork fixture failed" : "Animated variable-aspect artwork ready")
             }.padding(8)
             Color.black.frame(height: 150).overlay {
                 PlayerControls(visible: controlsVisible, channel: channel, clock: clock, paused: false,
@@ -449,7 +473,7 @@ private struct ChatReadingFixture: View {
             StreamChatTranscript(timeline: $timeline, statusText: "Waiting for messages…", listening: true,
                                  avatars: [1: UIImage(systemName: "person.crop.circle.fill")].compactMapValues { $0 },
                                  requestAvatars: { _ in }, dismissKeyboard: { composerFocused = false },
-                                 catalogue: Self.fixtureCatalogue(), artwork: richArt, artworkActive: true)
+                                 catalogue: Self.fixtureCatalogue(), artwork: displayedArtwork, artworkActive: true)
             ChatComposer(available: true, focus: $composerFocused) { text in
                 guard text == "Hello chat" else { return .rejected }
                 deliveryPending = true
@@ -470,6 +494,10 @@ private struct ChatReadingFixture: View {
             if index == 69 {
                 return .message(.init(id: "69", login: "reader", displayName: "Reader", color: 0x00AF99,
                     body: "FixtureWave Themed100", emotes: [.init(id: "fixture_art", start: 0, end: 10)], bits: 100))
+            }
+            if index == 72 {
+                return .message(.init(id: "72", login: "reader", displayName: "Reader", color: 0x00AF99,
+                    body: "SquareWave Square100", emotes: [.init(id: "fixture_square", start: 0, end: 9)], bits: 100))
             }
             return .message(.init(id: String(index), login: "reader", displayName: "Reader", color: 0x00AF99,
                            body: "Message \(index)", userID: index.isMultiple(of: 2) ? 1 : nil))

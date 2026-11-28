@@ -4,8 +4,10 @@
 #import "SSNPlayback.h"
 #import <AVFAudio/AVFAudio.h>
 #import <CoreMedia/CMTime.h>
+#import <CoreVideo/CoreVideo.h>
 #include "SSNPlaybackRequest.h"
 #include <stdlib.h>
+#include <string.h>
 #include <stdatomic.h>
 #include <objc/runtime.h>
 static BOOL authorized=YES,pending;
@@ -17,7 +19,8 @@ void ssn_adblock_end(uint64_t lease) {
     endedLeases[lease]=true;leaseEnds++;
 }
 bool ssn_native_mode(void) { return true; }
-static unsigned requests,cancels,pauses,decodedEvents;
+static unsigned requests,cancels,pauses,decodedEvents,frameCopies;
+static BOOL frameAvailable=YES;
 static atomic_uint created,released,activationCalls,reportMainCalls,audioRetirements;
 static atomic_bool deallocationOffMain=true,retirementHeartbeat;
 static BOOL firstPlayerAmbient=NO;
@@ -151,11 +154,27 @@ static unsigned qualitySwitches;
     [NSThread sleepForTimeInterval:0.2];released++;[super dealloc];
 }
 @end
+@interface IVSPlayerLayer : CALayer
+- (CVPixelBufferRef)copyDisplayedPixelBuffer;
+@end
+@implementation IVSPlayerLayer
+- (CVPixelBufferRef)copyDisplayedPixelBuffer {
+    frameCopies++;if(!frameAvailable) return NULL;
+    CVPixelBufferRef buffer=NULL;
+    if(CVPixelBufferCreate(kCFAllocatorDefault,32,18,kCVPixelFormatType_32BGRA,NULL,&buffer)!=kCVReturnSuccess) return NULL;
+    if(CVPixelBufferLockBaseAddress(buffer,0)!=kCVReturnSuccess) { CVPixelBufferRelease(buffer);return NULL; }
+    memset(CVPixelBufferGetBaseAddress(buffer),0xff,CVPixelBufferGetBytesPerRow(buffer)*CVPixelBufferGetHeight(buffer));
+    CVPixelBufferUnlockBaseAddress(buffer,0);return buffer;
+}
+@end
 @interface IVSPlayerView : UIView
+@property(nonatomic,readonly) IVSPlayerLayer *playerLayer;
 @property(nonatomic,retain) id player;
 @property(nonatomic,copy) NSString *videoGravity;
 @end
 @implementation IVSPlayerView
++ (Class)layerClass { return IVSPlayerLayer.class; }
+- (IVSPlayerLayer *)playerLayer { return (IVSPlayerLayer *)self.layer; }
 - (void)dealloc { [_player release];[_videoGravity release];[super dealloc]; }
 @end
 static void waitPlaying(SSNPlayback *playback,unsigned expectedDecoded,NSTimeInterval deadline,void (^completion)(BOOL)) {
@@ -253,9 +272,32 @@ static void waitUntil(BOOL (^condition)(void),NSTimeInterval deadline,void (^com
     BOOL promoted=restarted&&[_playback enterTheatre]&&_playback.isMuted&&AVAudioSession.sharedInstance.categoryOptions==0&&activationCalls>0;
     _playback.muted=NO;
     [self record:@"theatre_audio_promotion" passed:promoted&&!_playback.isMuted&&!lastMuted&&created==beforeCreated&&requests==beforeRequests];
-    _playback.muted=YES;_playback.paused=YES;[_playback performSelector:@selector(tick:) withObject:nil];
+    _playback.muted=YES;
+    IVSPlayerView *surface=(IVSPlayerView *)_playback.view.subviews.firstObject;
+    IVSPlayer *player=surface.player;unsigned beforeCopies=frameCopies,beforePauses=pauses;
+    _playback.view.frame=CGRectMake(0,0,320,180);
+    _playback.paused=YES;
+    UIImageView *frozen=(UIImageView *)_playback.view.subviews.lastObject;
+    UIImage *snapshot=[frozen isKindOfClass:UIImageView.class]?frozen.image:nil;
+    BOOL immediate=[frozen isKindOfClass:UIImageView.class]&&snapshot!=nil&&
+        CGRectEqualToRect(frozen.frame,_playback.view.bounds)&&!frozen.userInteractionEnabled&&pauses==beforePauses+1;
+    // Simulate an asynchronous SDK transition that starts running again while
+    // the user's pause intent is still active. No recapture or play request.
+    player.state=2;[_playback performSelector:@selector(tick:) withObject:nil];
+    BOOL rebufferStopped=player.state==0&&pauses==beforePauses+2;
+    player.state=3;[_playback performSelector:@selector(tick:) withObject:nil];
+    BOOL transitionStopped=player.state==0&&pauses==beforePauses+3&&frameCopies==beforeCopies+1&&
+        _playback.view.subviews.lastObject==frozen&&frozen.image==snapshot;
     BOOL paused=_playback.phase==8&&_playback.isPaused&&created==beforeCreated&&requests==beforeRequests;
     _playback.paused=NO;[_playback performSelector:@selector(tick:) withObject:nil];
+    BOOL cleared=_playback.view.subviews.count==1;
+    // No displayed frame yet: the opaque placeholder still shields any later
+    // video, and resuming removes it rather than leaving an obstructed player.
+    frameAvailable=NO;_playback.paused=YES;
+    UIImageView *blank=(UIImageView *)_playback.view.subviews.lastObject;
+    BOOL fallbackShield=[blank isKindOfClass:UIImageView.class]&&blank.image==nil&&[blank.backgroundColor isEqual:UIColor.blackColor];
+    _playback.paused=NO;[_playback performSelector:@selector(tick:) withObject:nil];frameAvailable=YES;
+    [self record:@"paused_frame" passed:immediate&&rebufferStopped&&transitionStopped&&cleared&&fallbackShield&&_playback.view.subviews.count==1];
     [self record:@"local_pause_resume" passed:paused&&_playback.phase==3&&!_playback.isPaused&&requests==beforeRequests];
     [NSUserDefaults.standardUserDefaults setBool:NO forKey:@"dev.streamside.player.lowLatency"];
     _playback.paused=YES;[NSNotificationCenter.defaultCenter postNotificationName:UIApplicationWillResignActiveNotification object:nil];

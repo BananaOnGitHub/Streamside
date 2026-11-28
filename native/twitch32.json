@@ -1206,6 +1206,22 @@
       "encoding": "{?=qiIq}16@0:8",
       "address": 393676,
       "bytes": "ffc300d1f44f01a9fd7b02a9fd830091"
+    },
+    "playback_IVSPlayerLayer_copyDisplayedPixelBuffer": {
+      "image": "AmazonIVSPlayer",
+      "class_name": "IVSPlayerLayer",
+      "selector": "copyDisplayedPixelBuffer",
+      "encoding": "^{__CVBuffer=}16@0:8",
+      "address": 439148,
+      "bytes": "f44fbea9fd7b01a9fd430091e00100b4"
+    },
+    "playback_IVSPlayerView_playerLayer": {
+      "image": "AmazonIVSPlayer",
+      "class_name": "IVSPlayerView",
+      "selector": "playerLayer",
+      "encoding": "@16@0:8",
+      "address": 359668,
+      "bytes": "f44fbea9fd7b01a9fd430091f30300aa"
     }
   },
   "feed_contract": {

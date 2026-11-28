@@ -348,7 +348,40 @@ final class PlayerInputTests: XCTestCase {
         XCTAssertTrue(amount.exists)
         XCTAssertLessThanOrEqual(author.frame.maxX, images[0].minX + 1)
         XCTAssertLessThanOrEqual(images[1].maxX, amount.frame.minX + 1)
-        print("CHAT_RICH_TEXT PASS: decoded GIF and PNG, nonsquare inline artwork, accessible original message")
+        // A new square emote and cheer enter the transcript before their
+        // local images are delivered. Neither raw token may flash as text,
+        // and the amount and artwork slots must keep their exact positions.
+        receive.tap()
+        let square = app.descendants(matching: .any).matching(NSPredicate(format: "label == %@", "Reader: SquareWave Square100")).firstMatch
+        let squareVisible = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+            guard square.exists else { return false }
+            let frame = square.frame
+            return !frame.isEmpty && richViewport.contains(frame) && richViewport.maxY - frame.maxY < 24
+        }, object: nil)
+        XCTAssertEqual(XCTWaiter.wait(for: [squareVisible], timeout: 5), .completed)
+        let pendingSlots = square.images.allElementsBoundByIndex.sorted { $0.frame.minX < $1.frame.minX }
+        XCTAssertEqual(pendingSlots.count, 2)
+        guard pendingSlots.count == 2 else { return }
+        let pendingFrames = pendingSlots.map(\.frame)
+        XCTAssertTrue(pendingSlots.allSatisfy { $0.value as? String == "Artwork pending" })
+        XCTAssertTrue(pendingFrames.allSatisfy { !$0.isEmpty && richViewport.contains($0) && abs($0.width - $0.height) < 1 })
+        XCTAssertFalse(square.staticTexts["SquareWave"].exists)
+        XCTAssertFalse(square.staticTexts["Square100"].exists)
+        let squareAmount = square.staticTexts["100"]
+        XCTAssertTrue(squareAmount.exists)
+        let initialAmountFrame = squareAmount.frame
+        let initialRow = square.frame
+        app.buttons["Load artwork"].tap()
+        let loadedSlots = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+            let slots = square.images.allElementsBoundByIndex
+            return slots.count == 2 && slots.allSatisfy { $0.value as? String == "Artwork loaded" }
+        }, object: nil)
+        XCTAssertEqual(XCTWaiter.wait(for: [loadedSlots], timeout: 5), .completed)
+        let loadedFrames = square.images.allElementsBoundByIndex.map(\.frame).sorted { $0.minX < $1.minX }
+        XCTAssertEqual(loadedFrames, pendingFrames, "Square artwork must fill its reserved inline slots without reflow")
+        XCTAssertEqual(squareAmount.frame, initialAmountFrame)
+        XCTAssertEqual(square.frame, initialRow)
+        print("CHAT_RICH_TEXT PASS: decoded GIF and PNG, nonsquare inline artwork, accessible original message, pending slots fill without text flash or reflow")
         print("CHAT_CATCH_UP PASS: read position, unread count, catch-up line, live follow, synchronized info layout, tap keyboard dismissal, and stable composer send")
     }
 

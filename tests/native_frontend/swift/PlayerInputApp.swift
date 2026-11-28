@@ -421,7 +421,7 @@ private struct ChatReadingFixture: View {
         let catalogue = ChatReadingFixture.fixtureCatalogue()
         guard let cheer = catalogue.cheer("Themed100", dark: false)?.2,
               let darkCheer = catalogue.cheer("Themed100", dark: true)?.2 else { return [:] }
-        return [key: art, darkKey: art, cheer: art, darkCheer: art]
+        return [key: art, darkKey: art, cheer: still, darkCheer: still]
     }()
 
     var body: some View {

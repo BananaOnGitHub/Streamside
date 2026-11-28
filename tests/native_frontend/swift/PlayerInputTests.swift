@@ -322,10 +322,32 @@ final class PlayerInputTests: XCTestCase {
         XCTAssertEqual(receive.value as? String, "Animated variable-aspect artwork ready")
         receive.tap()
         let rich = app.descendants(matching: .any).matching(NSPredicate(format: "label == %@", "Reader: FixtureWave Themed100")).firstMatch
+        let richViewport = chat.frame
         let richVisible = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
-            rich.exists && chat.frame.contains(rich.frame) && !rich.frame.isEmpty
+            guard rich.exists else { return false }
+            let frame = rich.frame
+            return !frame.isEmpty && richViewport.contains(frame) && richViewport.maxY - frame.maxY < 24
         }, object: nil)
-        XCTAssertEqual(XCTWaiter.wait(for: [richVisible], timeout: 5), .completed)
+        XCTAssertEqual(XCTWaiter.wait(for: [richVisible], timeout: 5), .completed,
+                       "The entire rich row must be visible at the live edge")
+        // The real UIKit image views must honor the inline frame rather than
+        // drawing at their 84x42 decoded dimensions on top of adjacent words.
+        let images = rich.images.allElementsBoundByIndex.map(\.frame).sorted { $0.minX < $1.minX }
+        XCTAssertEqual(images.count, 2)
+        guard images.count == 2 else { return }
+        for frame in images {
+            XCTAssertFalse(frame.isEmpty)
+            XCTAssertTrue(richViewport.contains(frame))
+            XCTAssertEqual(frame.width / frame.height, 2, accuracy: 0.08)
+            XCTAssertLessThan(frame.height, 36, "Artwork must use its scaled inline height")
+        }
+        XCTAssertLessThanOrEqual(images[0].maxX, images[1].minX + 1)
+        let author = rich.staticTexts["Reader: "]
+        let amount = rich.staticTexts["100"]
+        XCTAssertTrue(author.exists)
+        XCTAssertTrue(amount.exists)
+        XCTAssertLessThanOrEqual(author.frame.maxX, images[0].minX + 1)
+        XCTAssertLessThanOrEqual(images[1].maxX, amount.frame.minX + 1)
         print("CHAT_RICH_TEXT PASS: decoded GIF and PNG, nonsquare inline artwork, accessible original message")
         print("CHAT_CATCH_UP PASS: read position, unread count, catch-up line, live follow, synchronized info layout, tap keyboard dismissal, and stable composer send")
     }

@@ -115,20 +115,33 @@ final class ChatArtworkStore: ObservableObject {
     }
 }
 
+// UIImageView's default intrinsic size is the decoded pixel size, not the
+// inline display size. Suppress that intrinsic size so UIKit cannot overflow
+// the dimensions measured by the SwiftUI wrapping layout.
+final class ChatInlineImageView: UIImageView {
+    override var intrinsicContentSize: CGSize {
+        CGSize(width: UIView.noIntrinsicMetric, height: UIView.noIntrinsicMetric)
+    }
+}
+
 struct ChatAnimatedArtwork: UIViewRepresentable {
     let artwork: ChatArtwork
     let animate: Bool
-    func makeUIView(context: Context) -> UIImageView {
-        let view = UIImageView()
+    let displaySize: CGSize
+    func makeUIView(context: Context) -> ChatInlineImageView {
+        let view = ChatInlineImageView()
         view.contentMode = .scaleAspectFit
         view.clipsToBounds = true
         return view
     }
-    func updateUIView(_ view: UIImageView, context: Context) {
+    func sizeThatFits(_ proposal: ProposedViewSize, uiView: ChatInlineImageView, context: Context) -> CGSize? {
+        displaySize
+    }
+    func updateUIView(_ view: ChatInlineImageView, context: Context) {
         let image = animate ? artwork.image : artwork.first
         if view.image !== image { view.image = image }
     }
-    static func dismantleUIView(_ view: UIImageView, coordinator: ()) {
+    static func dismantleUIView(_ view: ChatInlineImageView, coordinator: ()) {
         view.stopAnimating(); view.image = nil
     }
 }
@@ -204,8 +217,10 @@ struct ChatRichRow: View {
     @ViewBuilder private func icon(_ key: ChatArtworkRequest, original: String) -> some View {
         if let art = images[key] {
             let ratio = max(0.25, min(4, art.first.size.width / max(1, art.first.size.height)))
-            ChatAnimatedArtwork(artwork: art, animate: animate && !reduceMotion)
-                .frame(width: iconHeight * ratio, height: iconHeight)
+            let size = CGSize(width: iconHeight * ratio, height: iconHeight)
+            ChatAnimatedArtwork(artwork: art, animate: animate && !reduceMotion, displaySize: size)
+                .frame(width: size.width, height: size.height)
+                .clipped()
                 .accessibilityLabel(Text(verbatim: original))
         } else { Text(verbatim: original) }
     }

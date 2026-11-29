@@ -35,7 +35,6 @@ import UIKit
                 }
                 .modifier(DockScrollObserver(enabled: presentation.item?.mode == .docked, state: scroll))
                 .safeAreaInset(edge: .bottom, spacing: 0) { Color.clear.frame(height: reserved).allowsHitTesting(false) }
-                .accessibilityIdentifier("dock.fixture.feed")
                 .navigationTitle("Followed Streams").navigationBarTitleDisplayMode(.inline)
             }
         } video: {

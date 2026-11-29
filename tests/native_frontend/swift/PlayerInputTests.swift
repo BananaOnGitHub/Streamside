@@ -448,8 +448,14 @@ final class PlayerInputTests: XCTestCase {
         top.press(forDuration: 0.08, thenDragTo: upper)
         assertDismissed(search)
         followed.tap(); XCTAssertTrue(search.waitForExistence(timeout: 5))
-        stop.tap(); assertDismissed(mini); XCTAssertTrue(followed.exists)
-        wait(ownership, label: "Stream retired")
+        stop.tap(); assertDismissed(mini); assertDismissed(stop)
+        XCTAssertTrue(followed.exists); XCTAssertTrue(search.exists)
+        // Query the visible retirement label directly. SwiftUI safe-area
+        // inset accessibility can inherit a List's identifier after scrolling.
+        // The fixture emits this text only after the native facade reaches 0.
+        let retirement = app.staticTexts.matching(NSPredicate(format: "label == %@", "Stream retired")).firstMatch
+        XCTAssertTrue(retirement.waitForExistence(timeout: 5))
+        XCTAssertEqual(retirement.label, "Stream retired")
         print("MINI_PLAYER_DOCK PASS: live surface identity, expanded and compact tap targets, aspect ratio, scroll collapse and stop")
     }
 

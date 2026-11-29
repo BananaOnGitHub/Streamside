@@ -236,12 +236,31 @@ final class PlayerInputTests: XCTestCase {
         XCTAssertTrue(chat.waitForExistence(timeout: 5))
         XCTAssertTrue(info.waitForExistence(timeout: 5))
         let last = app.staticTexts["Reader: Message 60"]
-        let live = XCTNSPredicateExpectation(predicate: NSPredicate(format: "hittable == true"), object: last)
+        let initialViewport = chat.frame
+        let expandedTop = initialViewport.minY
+        let live = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+            guard last.exists else { return false }
+            let frame = last.frame
+            return !frame.isEmpty && initialViewport.contains(frame) && initialViewport.maxY - frame.maxY < 24
+        }, object: nil)
         XCTAssertEqual(XCTWaiter.wait(for: [live], timeout: 5), .completed)
-        let expandedTop = chat.frame.minY
 
-        chat.swipeDown()
-        XCTAssertFalse(last.isHittable, "Scrolling up must show previous messages")
+        // Exercise a deterministic finger drag in uncovered transcript space.
+        // The generic element swipe can start on a row or outside its clipped
+        // viewport and previously returned with no change in scroll offset.
+        let start = chat.coordinate(withNormalizedOffset: CGVector(dx: 0.82, dy: 0.17))
+        let finish = chat.coordinate(withNormalizedOffset: CGVector(dx: 0.82, dy: 0.84))
+        start.press(forDuration: 0.08, thenDragTo: finish)
+        func awayFromLiveEdge() -> Bool {
+            guard last.exists else { return false }
+            let frame = last.frame
+            return !frame.isEmpty && frame.minY >= initialViewport.maxY
+        }
+        let scrolled = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+            awayFromLiveEdge()
+        }, object: nil)
+        XCTAssertEqual(XCTWaiter.wait(for: [scrolled], timeout: 5), .completed,
+                       "A real finger drag must move the latest row entirely outside the transcript viewport")
         let pill = app.buttons["chat.catch-up"]
         XCTAssertFalse(pill.exists, "Scrolling alone must not show a notification")
 
@@ -249,7 +268,7 @@ final class PlayerInputTests: XCTestCase {
         receive.tap()
         XCTAssertTrue(pill.waitForExistence(timeout: 5))
         wait(pill, label: "3 new messages")
-        XCTAssertFalse(last.isHittable, "Receiving messages must leave the current reading position alone")
+        XCTAssertTrue(awayFromLiveEdge(), "Receiving messages must leave the current reading position away from live")
 
         let toggle = app.buttons["Toggle controls"]
         toggle.tap()

@@ -8,9 +8,11 @@ struct TheatreContent: View {
     let stop: () -> Void
     let account: StreamsideAccount?
     let videoSize: CGSize
+    let availableWidth: CGFloat
     @ObservedObject var playback: TheatrePlayback
     @State private var controls = PlayerControlsVisibility()
     @State private var infoProgress = 0.0
+    @State private var composerEditing = false
     @AppStorage(PlayerPreferences.animationKey) private var storedAnimation = PlayerControlAnimation.vertical.rawValue
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var overlayPresented = false
@@ -82,10 +84,22 @@ struct TheatreContent: View {
         playback.native == nil || playback.contentGate != nil || playback.phase == 6 || playback.phase == 7
     }
 
+    private func setComposerEditing(_ editing: Bool) {
+        guard composerEditing != editing else { return }
+        if !reduceMotion && (infoAlwaysVisible || controls.visible) {
+            withAnimation(.easeInOut(duration: 0.28)) { composerEditing = editing }
+        } else {
+            // Changing keyboard focus must not reveal hidden player details.
+            var transaction = Transaction(animation: nil)
+            transaction.disablesAnimations = true
+            withTransaction(transaction) { composerEditing = editing }
+        }
+    }
+
     private func interact() { controls.reveal(now: ProcessInfo.processInfo.systemUptime) }
-    init(channel: FollowedChannel, services: NativeServices, playback: TheatrePlayback, videoSize: CGSize, minimize: @escaping () -> Void, stop: @escaping () -> Void) {
+    init(channel: FollowedChannel, services: NativeServices, playback: TheatrePlayback, videoSize: CGSize, availableWidth: CGFloat, minimize: @escaping () -> Void, stop: @escaping () -> Void) {
         self.channel = channel; self.services = services; self.minimize = minimize; self.stop = stop
-        self.account = services.state.account; self.playback = playback; self.videoSize = videoSize
+        self.account = services.state.account; self.playback = playback; self.videoSize = videoSize; self.availableWidth = availableWidth
     }
     var body: some View {
         VStack(spacing: 0) {
@@ -117,27 +131,28 @@ struct TheatreContent: View {
                     }
                 }
             }
-            VStack(alignment: .leading, spacing: 8) {
+            TheatreInfoStrip(width: availableWidth, compact: composerEditing) {
                 Button { SSNSwiftUIHost.profileFromTheatre(currentChannel) } label: {
                     HStack(spacing: 10) {
-                    RemoteChannelImage(url: currentChannel.avatarURL, images: services.images,
-                        generation: services.imageGeneration, localImage: currentChannel.localTest == nil ? nil : LocalTestArtwork.avatar, avatar: true)
-                        .frame(width: 32, height: 32).clipShape(Circle())
-                    VerifiedChannelName(channel: currentChannel).font(.headline)
+                        RemoteChannelImage(url: currentChannel.avatarURL, images: services.images,
+                            generation: services.imageGeneration, localImage: currentChannel.localTest == nil ? nil : LocalTestArtwork.avatar, avatar: true)
+                            .frame(width: 32, height: 32).clipShape(Circle())
+                        VerifiedChannelName(channel: currentChannel).font(.headline)
                     }
                 }.buttonStyle(.plain).accessibilityLabel("View " + currentChannel.displayName + " profile")
-                Text(currentChannel.title).font(.subheadline).lineLimit(2)
+            } title: {
+                Text(currentChannel.title).font(.subheadline).lineLimit(composerEditing ? 1 : 2)
+            } status: {
                 HStack {
                     if playback.phase == 1 || playback.phase == 2 || playback.phase == 4 { ProgressView() }
-                    Text(playback.contentGate == nil ? playback.message : "Review the content warning to continue.").font(.footnote).foregroundStyle(.secondary)
-                    Spacer(minLength: 0)
+                    Text(playback.contentGate == nil ? playback.message : "Review the content warning to continue.")
+                        .font(.footnote).foregroundStyle(.secondary)
+                    if !composerEditing { Spacer(minLength: 0) }
                     if playback.phase == 6 || playback.phase == 7 {
                         Button("Retry") { interact(); playback.start() }.disabled(playback.error == 1)
                     }
                 }
             }
-            .padding()
-            .frame(maxWidth: .infinity, alignment: .leading)
             .modifier(PlayerInfoReveal(progress: infoAlwaysVisible ? 1 : infoProgress,
                                        style: PlayerControlAnimation.effective(stored: storedAnimation, reduceMotion: reduceMotion)))
             .allowsHitTesting(infoAlwaysVisible || controls.visible)
@@ -151,7 +166,8 @@ struct TheatreContent: View {
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
                 TheatreChat(channel: chatChannel, images: services.images, resolveAvatar: resolveChatAvatar,
-                            canSend: chatSendAvailable, send: sendChatMessage, resolveCheers: resolveCheerCatalogue)
+                            canSend: chatSendAvailable, send: sendChatMessage, resolveCheers: resolveCheerCatalogue,
+                            editingChanged: setComposerEditing)
             }
         }
         .onAppear { interact() }

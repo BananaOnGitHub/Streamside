@@ -12,6 +12,8 @@ import UIKit
     @State private var closingBeforeRetirement = false
     @State private var surfaceAttached = false
     @State private var mediaSize = CGSize.zero
+    @State private var sampledViewport: CGSize?
+    @State private var viewportUnchanged = true
     @FocusState private var composerFocused: Bool
     @State private var draft = ""
     private let account = StreamsideAccount(username: "fixture", displayName: "Fixture")
@@ -34,14 +36,19 @@ import UIKit
                     List {
                         Button("Open fixture stream", action: open).accessibilityIdentifier("dock.fixture.open")
                         ForEach(1...42, id: \.self) { index in Text("Fixture followed channel \(index)").frame(height: 44) }
+                        if reserved > 0 { DockFeedClearance(height: reserved) }
                     }
                     .listStyle(.plain)
                     .safeAreaInset(edge: .top, spacing: 0) {
-                        Text(ownership).font(.caption).padding(6).frame(maxWidth: .infinity)
-                            .background(Color(uiColor: .systemBackground)).accessibilityIdentifier("dock.fixture.ownership")
+                        VStack(spacing: 2) {
+                            Text(ownership).accessibilityIdentifier("dock.fixture.ownership")
+                            Text(sampledViewport == nil ? "Viewport not sampled" : viewportUnchanged ? "Viewport unchanged" : "Viewport changed")
+                                .accessibilityIdentifier("dock.fixture.feed-viewport")
+                        }.font(.caption).padding(6).frame(maxWidth: .infinity)
+                            .background(Color(uiColor: .systemBackground))
                     }
-                    .modifier(DockScrollObserver(enabled: presentation.item?.mode == .docked && !presentation.dockClosing, state: scroll))
-                    .safeAreaInset(edge: .bottom, spacing: 0) { Color.clear.frame(height: reserved).allowsHitTesting(false) }
+                    .modifier(DockScrollObserver(enabled: presentation.item?.mode == .docked && !presentation.dockClosing, state: scroll,
+                                                 sampleViewport: observeViewport))
                     .navigationTitle("Followed Streams").navigationBarTitleDisplayMode(.inline)
                 }
             } video: {
@@ -64,7 +71,7 @@ import UIKit
                             }
                         }
                 }
-            } theatre: { videoSize in
+            } theatre: { videoSize, width in
                 VStack(spacing: 0) {
                     TheatreVideoSlot(size: videoSize) {
                         PlayerCanvas(toggleControls: {}) {
@@ -80,9 +87,18 @@ import UIKit
                             }
                         }
                     }
-                    Text("Fixture theatre").font(.headline).padding()
-                        .accessibilityIdentifier("dock.fixture.geometry")
-                        .accessibilityValue(abs(mediaSize.width - videoSize.width) < 2 && abs(mediaSize.height - videoSize.height) < 2 ? "Video matches header" : "Video does not match header")
+                    TheatreInfoStrip(width: width, compact: composerFocused) {
+                        Text("Fixture theatre").font(.headline)
+                            .accessibilityIdentifier("dock.fixture.geometry")
+                            .accessibilityValue(abs(mediaSize.width - videoSize.width) < 2 && abs(mediaSize.height - videoSize.height) < 2 ? "Video matches header" : "Video does not match header")
+                    } title: {
+                        Text("Fixture stream title with more detail").font(.subheadline)
+                            .lineLimit(composerFocused ? 1 : 2).accessibilityIdentifier("dock.fixture.title")
+                    } status: {
+                        Text("Fixture live status").font(.footnote).foregroundStyle(.secondary)
+                            .accessibilityIdentifier("dock.fixture.status")
+                    }
+                    .animation(.easeInOut(duration: 0.28), value: composerFocused)
                     Text(ownership).accessibilityIdentifier("dock.fixture.ownership")
                     Spacer()
                     TextField("Fixture composer", text: $draft).textFieldStyle(.roundedBorder)
@@ -93,13 +109,24 @@ import UIKit
             // Exercise the same short viewport even on hosted simulators with a
             // connected hardware keyboard. A real software keyboard can reduce it further.
             .frame(height: composerFocused ? min(viewport.size.height, 420) : viewport.size.height)
-            .onChange(of: presentation.item?.mode) { _ in scroll.expand(); composerFocused = false }
+            .onChange(of: presentation.item?.mode) { _ in
+                scroll.expand(); composerFocused = false
+                sampledViewport = nil; viewportUnchanged = true
+            }
             .onChange(of: presentation.dockClosing) { closing in
                 if closing, let player = presentation.item?.playback.native {
                     closingBeforeRetirement = player.phase == 3 && player.isMuted
                 }
             }
         }
+    }
+    private func observeViewport(_ sample: CGSize) {
+        guard sample.height > 0 else { return }
+        if let previous = sampledViewport {
+            if abs(previous.width - sample.width) > 1 || abs(previous.height - sample.height) > 1 {
+                viewportUnchanged = false
+            }
+        } else { sampledViewport = sample }
     }
     private func open() {
         retired = false; closingBeforeRetirement = false; parentID = nil; sameSurface = true; surfaceAttached = false

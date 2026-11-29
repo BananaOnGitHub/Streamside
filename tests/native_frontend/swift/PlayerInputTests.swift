@@ -419,6 +419,8 @@ final class PlayerInputTests: XCTestCase {
         wait(ownership, label: "Starts: 1; same surface: yes")
         let canvas = app.descendants(matching: .any)["player.video"].firstMatch
         let header = app.staticTexts["dock.fixture.geometry"]
+        let title = app.staticTexts["dock.fixture.title"]
+        let status = app.staticTexts["dock.fixture.status"]
         let composer = app.textFields["dock.fixture.composer"]
         XCTAssertTrue(canvas.waitForExistence(timeout: 5)); XCTAssertTrue(composer.isHittable)
         let initialHeader = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
@@ -426,19 +428,35 @@ final class PlayerInputTests: XCTestCase {
         }, object: nil)
         XCTAssertEqual(XCTWaiter.wait(for: [initialHeader], timeout: 5), .completed)
         let fullWidth = canvas.frame.width
+        XCTAssertTrue(title.exists && status.exists)
+        XCTAssertGreaterThan(title.frame.minY, header.frame.maxY - 1)
+        XCTAssertGreaterThan(status.frame.minY, title.frame.maxY - 1)
         composer.tap()
         // Verify native media and the controls share one reduced rectangle,
         // even if a hardware keyboard requires the owned short-viewport fixture.
         let resized = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
-            guard canvas.exists, header.exists else { return false }
+            guard canvas.exists, header.exists, title.exists else { return false }
             let frame = canvas.frame
             return frame.width < fullWidth - 15 && abs(frame.width / frame.height - 16.0 / 9.0) < 0.08 &&
-                header.frame.minY >= frame.maxY - 1 && header.value as? String == "Video matches header"
+                header.frame.minY >= frame.maxY - 1 && header.value as? String == "Video matches header" &&
+                abs(header.frame.midY - title.frame.midY) < 5 && title.frame.minX > header.frame.maxX - 1
         }, object: nil)
-        XCTAssertEqual(XCTWaiter.wait(for: [resized], timeout: 5), .completed, "Keyboard-sized video and controls must stay aligned")
+        XCTAssertEqual(XCTWaiter.wait(for: [resized], timeout: 5), .completed, "Keyboard-sized video and controls must stay aligned, with a single detail row")
+        // Scroll the actual compact details (not the chat or feed) to reach the status.
+        let origin = app.coordinate(withNormalizedOffset: CGVector(dx: 0, dy: 0))
+        let rowY = header.frame.midY - app.frame.minY
+        let leading = origin.withOffset(CGVector(dx: app.frame.width * 0.12, dy: rowY))
+        let trailing = origin.withOffset(CGVector(dx: app.frame.width * 0.88, dy: rowY))
+        trailing.press(forDuration: 0.08, thenDragTo: leading)
+        let scrolled = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+            status.exists && status.frame.width > 0 && status.frame.maxX <= app.frame.maxX + 1 &&
+                abs(status.frame.midY - title.frame.midY) < 5
+        }, object: nil)
+        XCTAssertEqual(XCTWaiter.wait(for: [scrolled], timeout: 5), .completed, "Compact status must be reachable by scrolling horizontally")
         app.buttons["Dismiss fixture keyboard"].tap()
         let restoredHeader = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
-            abs(canvas.frame.width - fullWidth) < 2 && header.value as? String == "Video matches header"
+            abs(canvas.frame.width - fullWidth) < 2 && header.value as? String == "Video matches header" &&
+                title.frame.minY >= header.frame.maxY - 1 && status.frame.minY >= title.frame.maxY - 1
         }, object: nil)
         XCTAssertEqual(XCTWaiter.wait(for: [restoredHeader], timeout: 5), .completed)
         minimize.tap()
@@ -464,6 +482,10 @@ final class PlayerInputTests: XCTestCase {
                 mini.frame.width < regular.width - 15 && abs(mini.frame.width / mini.frame.height - 4.0 / 3.0) < 0.08
         }, object: nil)
         XCTAssertEqual(XCTWaiter.wait(for: [compactGeometry], timeout: 5), .completed)
+        // Track actual list container height and bottom content inset through
+        // the scroll-driven dock transition, including intermediate changes.
+        let feedViewport = app.staticTexts.matching(NSPredicate(format: "label == %@", "Viewport unchanged")).firstMatch
+        wait(feedViewport, label: "Viewport unchanged")
         mini.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
         XCTAssertTrue(minimize.waitForExistence(timeout: 5)); assertDismissed(mini)
         wait(ownership, label: "Starts: 1; same surface: yes")
@@ -482,7 +504,7 @@ final class PlayerInputTests: XCTestCase {
         let retirement = app.staticTexts.matching(NSPredicate(format: "label == %@", "Stream retired")).firstMatch
         XCTAssertTrue(retirement.waitForExistence(timeout: 5))
         XCTAssertEqual(retirement.label, "Stream retired")
-        print("MINI_PLAYER_DOCK PASS: aligned keyboard-sized header, live surface identity, expanded and compact tap targets, aspect ratio, scroll collapse and faded stop")
+        print("MINI_PLAYER_DOCK PASS: aligned keyboard-sized video, scrollable compact details and restored stacked header, live surface identity, expanded and compact tap targets, aspect ratio, scroll collapse and faded stop")
     }
 
     func testMarkedContentConsent() {

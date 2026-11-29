@@ -6,6 +6,7 @@ struct TheatreChat: View {
     let channel: String?
     let canSend: Bool
     let send: @MainActor (String) async -> ChatDelivery
+    let editingChanged: (Bool) -> Void
     @State private var status: TwitchGuestChat.Status = .connecting
     @State private var timeline = TwitchChatTimeline()
     @State private var connectionID = UUID()
@@ -18,11 +19,13 @@ struct TheatreChat: View {
 
     init(channel: String?, images: ChannelImageCache, resolveAvatar: @escaping ChatAvatars.Resolver,
          canSend: Bool, send: @escaping @MainActor (String) async -> ChatDelivery,
-         resolveCheers: @escaping @MainActor () async -> ChatCheerCatalogue) {
+         resolveCheers: @escaping @MainActor () async -> ChatCheerCatalogue,
+         editingChanged: @escaping (Bool) -> Void) {
         self.channel = channel
         self.canSend = canSend
         self.send = send
         self.resolveCheers = resolveCheers
+        self.editingChanged = editingChanged
         _avatars = StateObject(wrappedValue: ChatAvatars(cache: images, resolve: resolveAvatar))
     }
 
@@ -38,7 +41,8 @@ struct TheatreChat: View {
         }
         .onAppear { avatars.setActive(channel != nil); art.setActive(channel != nil) }
         .onChange(of: channel) { avatars.setActive($0 != nil); art.setActive($0 != nil) }
-        .onDisappear { avatars.setActive(false); art.setActive(false) }
+        .onChange(of: composerFocused) { editingChanged($0) }
+        .onDisappear { avatars.setActive(false); art.setActive(false); editingChanged(false) }
         .task(id: channel) {
             guard channel != nil else { return }
             let catalogue = await resolveCheers()

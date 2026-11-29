@@ -70,7 +70,7 @@ struct PlaybackDockScene<Feed: View, Video: View, Theatre: View>: View {
     let finishStop: () -> Void
     let feed: (CGFloat) -> Feed
     let video: () -> Video
-    let theatre: (CGSize) -> Theatre
+    let theatre: (CGSize, CGFloat) -> Theatre
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var visualMode: PlaybackPresentationMode?
     @State private var closeReady = false
@@ -88,7 +88,7 @@ struct PlaybackDockScene<Feed: View, Video: View, Theatre: View>: View {
          showTabs: @escaping () -> Void, expand: @escaping () -> Void, stop: @escaping () -> Void,
          finishStop: @escaping () -> Void,
          @ViewBuilder feed: @escaping (CGFloat) -> Feed, @ViewBuilder video: @escaping () -> Video,
-         @ViewBuilder theatre: @escaping (CGSize) -> Theatre) {
+         @ViewBuilder theatre: @escaping (CGSize, CGFloat) -> Theatre) {
         self.mode = mode; self.aspectRatio = aspectRatio; self.showBar = showBar; self.compact = compact; self.closing = closing
         _visualMode = State(initialValue: mode); _closeReady = State(initialValue: mode == .docked)
         self.showTabs = showTabs; self.expand = expand; self.stop = stop; self.finishStop = finishStop
@@ -135,7 +135,7 @@ struct PlaybackDockScene<Feed: View, Video: View, Theatre: View>: View {
                         .zIndex(4)
                 }
                 if expanded {
-                    theatre(layout.theatre.size).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+                    theatre(layout.theatre.size, proxy.size.width).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
                         .transition(.opacity).zIndex(5)
                 } else if docked {
                     Button(action: expand) {
@@ -239,8 +239,60 @@ struct TheatreVideoSlot<Content: View>: View {
     }
 }
 
-// Only a user-driven scroll is allowed to change the bar. The inset animation
-// itself, feed refresh and programmatic list updates must not collapse it.
+// Preserve the scroll viewport behind the floating dock. An animated safe-area
+// inset can clip the entire list above the outgoing panel, even outside its frame.
+// Reserve clearance in the content instead, so the last channel remains reachable.
+struct DockFeedClearance: View {
+    let height: CGFloat
+    var body: some View {
+        Color.clear
+            .frame(height: max(0, height))
+            .listRowInsets(EdgeInsets())
+            .listRowSeparator(.hidden)
+            .listRowBackground(Color.clear)
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
+            .transaction { $0.animation = nil }
+    }
+}
+
+// Keep one set of header elements as the keyboard changes the layout. AnyLayout
+// moves the same views between their vertical and horizontal positions instead
+// of fading between two copies. Only the compact arrangement scrolls sideways.
+struct TheatreInfoStrip<Identity: View, Title: View, Status: View>: View {
+    let width: CGFloat
+    let compact: Bool
+    let identity: Identity
+    let title: Title
+    let status: Status
+
+    init(width: CGFloat, compact: Bool, @ViewBuilder identity: () -> Identity,
+         @ViewBuilder title: () -> Title, @ViewBuilder status: () -> Status) {
+        self.width = width; self.compact = compact
+        self.identity = identity(); self.title = title(); self.status = status()
+    }
+
+    var body: some View {
+        let layout = compact ? AnyLayout(HStackLayout(alignment: .center, spacing: 14))
+                             : AnyLayout(VStackLayout(alignment: .leading, spacing: 8))
+        ScrollView(.horizontal, showsIndicators: false) {
+            layout {
+                identity.fixedSize(horizontal: compact, vertical: false)
+                title.fixedSize(horizontal: compact, vertical: true)
+                status.fixedSize(horizontal: compact, vertical: false)
+            }
+            .frame(width: compact ? nil : max(1, width - 32), alignment: .leading)
+            .padding(.horizontal, 16)
+            .padding(.vertical, compact ? 6 : 16)
+        }
+        .scrollDisabled(!compact)
+        .fixedSize(horizontal: false, vertical: true)
+        .frame(width: width, alignment: .leading)
+    }
+}
+
+// Only a user-driven scroll is allowed to change the bar. Clearance changes,
+// feed refresh and programmatic list updates must not collapse it.
 @MainActor final class DockScrollController: ObservableObject {
     @Published private(set) var compact = false
     private var tracker = PlaybackDockScroll()
@@ -253,15 +305,25 @@ struct TheatreVideoSlot<Content: View>: View {
 struct DockScrollObserver: ViewModifier {
     let enabled: Bool
     let state: DockScrollController
+    // Used by the owned simulator fixture to observe actual scroll geometry.
+    var sampleViewport: ((CGSize) -> Void)? = nil
     @State private var scrolling = false
+    private struct Observation: Equatable {
+        let offset: CGFloat
+        let viewport: CGSize
+    }
     @ViewBuilder func body(content: Content) -> some View {
         if #available(iOS 18.0, *) {
             content.onScrollPhaseChange { _, phase in
                 scrolling = phase == .interacting
-            }.onScrollGeometryChange(for: CGFloat.self) { geometry in
-                (max(0, geometry.contentOffset.y + geometry.contentInsets.top) / 4).rounded(.down) * 4
+            }.onScrollGeometryChange(for: Observation.self) { geometry in
+                Observation(offset: (max(0, geometry.contentOffset.y + geometry.contentInsets.top) / 4).rounded(.down) * 4,
+                            viewport: CGSize(width: geometry.contentInsets.bottom, height: geometry.containerSize.height))
             } action: { old, new in
-                if enabled && scrolling { state.update(from: old, to: new) }
+                if enabled {
+                    if scrolling || old.viewport != new.viewport { sampleViewport?(new.viewport) }
+                    if scrolling { state.update(from: old.offset, to: new.offset) }
+                }
             }
         } else {
             content.simultaneousGesture(DragGesture(minimumDistance: 24).onEnded { value in

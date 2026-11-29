@@ -19,9 +19,9 @@ struct StreamsideShell: View {
             NavigationStack { followList(reserved: reserved) }
         } video: {
             if let item = presentation.item { PlaybackMedia(playback: item.playback).id(item.id) }
-        } theatre: { videoSize in
+        } theatre: { videoSize, width in
             if let item = presentation.item {
-                TheatreContent(channel: item.channel, services: services, playback: item.playback, videoSize: videoSize,
+                TheatreContent(channel: item.channel, services: services, playback: item.playback, videoSize: videoSize, availableWidth: width,
                                minimize: { _ = presentation.minimize() }, stop: { presentation.stop(id: item.id) })
                     .id(item.id)
             }
@@ -86,10 +86,10 @@ struct StreamsideShell: View {
                 if let error = services.actionError {
                     Section { Text(error).foregroundStyle(.red) }
                 }
+                if reserved > 0 { DockFeedClearance(height: reserved) }
             }
             .listStyle(.plain)
             .modifier(DockScrollObserver(enabled: presentation.item?.mode == .docked && !presentation.dockClosing, state: dockScroll))
-            .safeAreaInset(edge: .bottom, spacing: 0) { Color.clear.frame(height: reserved).allowsHitTesting(false) }
             .navigationTitle("Followed Streams")
             .navigationBarTitleDisplayMode(.inline)
             .refreshable { await services.refresh() }

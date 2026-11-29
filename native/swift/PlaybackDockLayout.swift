@@ -1,4 +1,5 @@
 import Foundation
+import CoreGraphics
 
 // The stage's coordinate space is the shell's safe area. Video boxes have
 // their own aspect ratio, not the 44pt height of stock music accessories.

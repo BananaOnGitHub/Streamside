@@ -1,4 +1,5 @@
 import Foundation
+import CoreGraphics
 
 // Synthetic presentation fixtures. No donor, network or live account is used.
 @main struct ModelsTests {

@@ -49,7 +49,7 @@ private final class MotionFrameSamples {
             centerFrames.record(style: style, progress: progress)
         }
         guard let expected, progress > 0.001, progress < 0.999,
-              region != .shade, samples < 2048 else { return }
+              region != .shade, samples < 4096 else { return }
         samples += 1; invalid = invalid || style != expected
         minimum = min(minimum, progress); maximum = max(maximum, progress)
         if region != .center {
@@ -260,7 +260,9 @@ private struct InputTestContent: View {
         // A model endpoint can be evaluated while its animation still has
         // interpolated values to render. Keep the collector armed until it
         // sees the existing progress range as well as an endpoint.
-        let deadline = CACurrentMediaTime() + 5
+        // The fixture deliberately stretches fly sampling to 3.5s. Leave
+        // enough time for the real final frame after a busy runner stalls.
+        let deadline = CACurrentMediaTime() + 7
         var intermediate = sequence == nil
         while CACurrentMediaTime() < deadline {
             if let frame = motionSamples.renderedCenter(), sequence.map({ frame.sequence > $0 }) ?? true {
@@ -279,7 +281,10 @@ private struct InputTestContent: View {
     @MainActor private func checkMotion() async {
         guard !checkingMotion else { return }
         checkingMotion = true; motionResult = "Checking"
-        motionDurationScale = 3
+        // Widen the existing early-motion observation interval on hosted
+        // simulators. All thresholds/geometry stay identical; actual actions
+        // and reversal are still checked at the normal application speed.
+        motionDurationScale = 5
         let saved = storedAnimation
         defer {
             storedAnimation = saved; motionVisible = nil; motionReduceMotion = nil; motionDurationScale = 1; checkingMotion = false

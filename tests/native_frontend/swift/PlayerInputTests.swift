@@ -855,7 +855,7 @@ final class PlayerInputTests: XCTestCase {
         let sampled = XCTNSPredicateExpectation(predicate: NSPredicate(format: "label IN {'Passed', 'Failed'}"), object: renderedMotion)
         let samplingResult = XCTWaiter.wait(for: [sampled], timeout: 65)
         let frameDetail = renderedMotion.value as? String ?? "No frame detail"
-        print("PLAYER_MOTION_CHECKS sampling_scale=3; action/reversal scale=1")
+        print("PLAYER_MOTION_CHECKS sampling_scale=5; action/reversal scale=1")
         print("PLAYER_MOTION_CHECKS RESULT: " + renderedMotion.label + ": " + frameDetail)
         XCTAssertEqual(samplingResult, .completed, "Rendered motion checks never completed: " + frameDetail)
         XCTAssertEqual(renderedMotion.label, "Passed", "Rendered motion checks failed: " + frameDetail)

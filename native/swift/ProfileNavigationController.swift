@@ -13,7 +13,6 @@ import UIKit
     override var preferredInterfaceOrientationForPresentation: UIInterfaceOrientation {
         theatrePresented ? .portrait : super.preferredInterfaceOrientationForPresentation
     }
-    override var shouldAutorotate: Bool { theatrePresented ? false : super.shouldAutorotate }
     func setTheatrePresented(_ value: Bool) {
         guard theatrePresented != value else { return }
         theatrePresented = value

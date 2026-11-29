@@ -87,7 +87,7 @@ struct StreamsideShell: View {
             }
             .listStyle(.plain)
             .modifier(DockScrollObserver(enabled: presentation.item?.mode == .docked, state: dockScroll))
-            .safeAreaInset(edge: .bottom, spacing: 0) { Color.clear.frame(height: reserved).allowsHitTesting(false) })
+            .safeAreaInset(edge: .bottom, spacing: 0) { Color.clear.frame(height: reserved).allowsHitTesting(false) }
             .navigationTitle("Followed Streams")
             .navigationBarTitleDisplayMode(.inline)
             .refreshable { await services.refresh() }

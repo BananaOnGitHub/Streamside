@@ -489,15 +489,32 @@ final class PlayerInputTests: XCTestCase {
         continueAfterFailure = false
         let editor = XCUIApplication(); testedApp = editor
         editor.launchArguments = ["--local-test-editor"]; editor.launch()
-        XCTAssertTrue(editor.buttons["Local test stream"].waitForExistence(timeout: 5))
-        editor.buttons["Local test stream"].tap()
+        let editorRow = editor.buttons["Local test stream"]
         let enabled = editor.switches["Show local test stream"]
-        XCTAssertTrue(enabled.waitForExistence(timeout: 5))
+        func openEditor(rootStatus: XCUIElement) {
+            XCTAssertTrue(editorRow.waitForExistence(timeout: 5))
+            let reachable = XCTNSPredicateExpectation(predicate: NSPredicate(format: "hittable == true"), object: editorRow)
+            XCTAssertEqual(XCTWaiter.wait(for: [reachable], timeout: 5), .completed)
+            // Use the actual visible leading text rather than an AX-selected
+            // mid-row hit point on the cold List/NavigationLink layout.
+            editorRow.coordinate(withNormalizedOffset: CGVector(dx: 0.23, dy: 0.5)).tap()
+            if !enabled.waitForExistence(timeout: 5) {
+                // One bounded, real input retry is permitted only when the
+                // original screen is demonstrably unchanged. Never bypass a
+                // navigation success or the destination's actual UI actions.
+                XCTAssertTrue(rootStatus.exists && editorRow.isHittable,
+                              "Editor failed to appear and the original row is no longer reachable")
+                print("LOCAL_TEST_EDITOR: original navigation row remained visible after tap; tapping its disclosure once")
+                editorRow.coordinate(withNormalizedOffset: CGVector(dx: 0.94, dy: 0.5)).tap()
+                XCTAssertTrue(enabled.waitForExistence(timeout: 5), "Test stream editor must open through its navigation row")
+            }
+        }
+        openEditor(rootStatus: editor.staticTexts["No local test stream"])
         enabled.coordinate(withNormalizedOffset: CGVector(dx: 0.94, dy: 0.5)).tap()
         editor.buttons["Save"].tap()
         XCTAssertTrue(editor.staticTexts["local-fixture-name"].waitForExistence(timeout: 5))
         XCTAssertEqual(editor.staticTexts["local-fixture-name"].label, "Local test · Test channel")
-        editor.buttons["Local test stream"].tap()
+        openEditor(rootStatus: editor.staticTexts["local-fixture-name"])
         let remove = editor.buttons["Remove local test stream"]
         for _ in 0..<5 {
             if remove.isHittable { break }

@@ -417,8 +417,33 @@ final class PlayerInputTests: XCTestCase {
         open.tap()
         XCTAssertTrue(minimize.waitForExistence(timeout: 5)); assertDismissed(search)
         wait(ownership, label: "Starts: 1; same surface: yes")
+        let canvas = app.descendants(matching: .any)["player.video"].firstMatch
+        let header = app.staticTexts["dock.fixture.geometry"]
+        let composer = app.textFields["dock.fixture.composer"]
+        XCTAssertTrue(canvas.waitForExistence(timeout: 5)); XCTAssertTrue(composer.isHittable)
+        let initialHeader = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+            header.exists && header.value as? String == "Video matches header"
+        }, object: nil)
+        XCTAssertEqual(XCTWaiter.wait(for: [initialHeader], timeout: 5), .completed)
+        let fullWidth = canvas.frame.width
+        composer.tap()
+        // Verify native media and the controls share one reduced rectangle,
+        // even if a hardware keyboard requires the owned short-viewport fixture.
+        let resized = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+            guard canvas.exists, header.exists else { return false }
+            let frame = canvas.frame
+            return frame.width < fullWidth - 15 && abs(frame.width / frame.height - 16.0 / 9.0) < 0.08 &&
+                header.frame.minY >= frame.maxY - 1 && header.value as? String == "Video matches header"
+        }, object: nil)
+        XCTAssertEqual(XCTWaiter.wait(for: [resized], timeout: 5), .completed, "Keyboard-sized video and controls must stay aligned")
+        app.buttons["Dismiss fixture keyboard"].tap()
+        let restoredHeader = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+            abs(canvas.frame.width - fullWidth) < 2 && header.value as? String == "Video matches header"
+        }, object: nil)
+        XCTAssertEqual(XCTWaiter.wait(for: [restoredHeader], timeout: 5), .completed)
         minimize.tap()
         XCTAssertTrue(mini.waitForExistence(timeout: 5)); XCTAssertTrue(search.waitForExistence(timeout: 5))
+        XCTAssertTrue(stop.waitForExistence(timeout: 5), "The X must appear after the dock's arrival animation")
         let aboveBar = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
             mini.frame.maxY < followed.frame.minY && abs(mini.frame.width / mini.frame.height - 4.0 / 3.0) < 0.08
         }, object: nil)
@@ -448,6 +473,7 @@ final class PlayerInputTests: XCTestCase {
         top.press(forDuration: 0.08, thenDragTo: upper)
         assertDismissed(search)
         followed.tap(); XCTAssertTrue(search.waitForExistence(timeout: 5))
+        XCTAssertTrue(stop.waitForExistence(timeout: 5))
         stop.tap(); assertDismissed(mini); assertDismissed(stop)
         XCTAssertTrue(followed.exists); XCTAssertTrue(search.exists)
         // Query the visible retirement label directly. SwiftUI safe-area
@@ -456,7 +482,7 @@ final class PlayerInputTests: XCTestCase {
         let retirement = app.staticTexts.matching(NSPredicate(format: "label == %@", "Stream retired")).firstMatch
         XCTAssertTrue(retirement.waitForExistence(timeout: 5))
         XCTAssertEqual(retirement.label, "Stream retired")
-        print("MINI_PLAYER_DOCK PASS: live surface identity, expanded and compact tap targets, aspect ratio, scroll collapse and stop")
+        print("MINI_PLAYER_DOCK PASS: aligned keyboard-sized header, live surface identity, expanded and compact tap targets, aspect ratio, scroll collapse and faded stop")
     }
 
     func testMarkedContentConsent() {

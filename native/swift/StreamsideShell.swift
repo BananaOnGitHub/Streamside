@@ -10,16 +10,18 @@ struct StreamsideShell: View {
     @StateObject private var dockScroll = DockScrollController()
 
     var body: some View {
+        let itemID = presentation.item?.id
         PlaybackDockScene(mode: presentation.item?.mode, aspectRatio: presentation.aspectRatio,
                           showBar: services.state.session == .authenticated,
-                          compact: dockScroll.compact, showTabs: { dockScroll.expand() },
-                          expand: { _ = presentation.expand() }, stop: { presentation.stop() }) { reserved in
+                          compact: dockScroll.compact, closing: presentation.dockClosing, showTabs: { if !presentation.dockClosing { dockScroll.expand() } },
+                          expand: { _ = presentation.expand() }, stop: { _ = presentation.requestDockStop() },
+                          finishStop: { if let itemID { presentation.finishDockStop(id: itemID) } }) { reserved in
             NavigationStack { followList(reserved: reserved) }
         } video: {
             if let item = presentation.item { PlaybackMedia(playback: item.playback).id(item.id) }
-        } theatre: {
+        } theatre: { videoSize in
             if let item = presentation.item {
-                TheatreContent(channel: item.channel, services: services, playback: item.playback,
+                TheatreContent(channel: item.channel, services: services, playback: item.playback, videoSize: videoSize,
                                minimize: { _ = presentation.minimize() }, stop: { presentation.stop(id: item.id) })
                     .id(item.id)
             }
@@ -86,7 +88,7 @@ struct StreamsideShell: View {
                 }
             }
             .listStyle(.plain)
-            .modifier(DockScrollObserver(enabled: presentation.item?.mode == .docked, state: dockScroll))
+            .modifier(DockScrollObserver(enabled: presentation.item?.mode == .docked && !presentation.dockClosing, state: dockScroll))
             .safeAreaInset(edge: .bottom, spacing: 0) { Color.clear.frame(height: reserved).allowsHitTesting(false) }
             .navigationTitle("Followed Streams")
             .navigationBarTitleDisplayMode(.inline)

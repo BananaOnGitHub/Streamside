@@ -8,7 +8,9 @@ private struct DockGlass: ViewModifier {
     func body(content: Content) -> some View {
         let shape = RoundedRectangle(cornerRadius: radius, style: .continuous)
         if reduceTransparency { content.background(Color(uiColor: .secondarySystemBackground), in: shape) }
-        else if #available(iOS 26.0, *) { content.glassEffect(.regular, in: shape) }
+        else if #available(iOS 26.0, *) {
+            GlassEffectContainer(spacing: 0) { content.glassEffect(.regular, in: shape) }
+        }
         else { content.background(.regularMaterial, in: shape) }
     }
 }
@@ -48,6 +50,7 @@ private struct DockNavigation: View {
             }
         }
         .padding(4)
+        .clipShape(RoundedRectangle(cornerRadius: 29, style: .continuous))
         .modifier(DockGlass(radius: 29))
     }
 }
@@ -60,40 +63,56 @@ struct PlaybackDockScene<Feed: View, Video: View, Theatre: View>: View {
     let aspectRatio: Double
     let showBar: Bool
     let compact: Bool
+    let closing: Bool
     let showTabs: () -> Void
     let expand: () -> Void
     let stop: () -> Void
+    let finishStop: () -> Void
     let feed: (CGFloat) -> Feed
     let video: () -> Video
-    let theatre: () -> Theatre
+    let theatre: (CGSize) -> Theatre
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    private var docked: Bool { mode == .docked }
-    private var expanded: Bool { mode == .theatre }
+    @State private var visualMode: PlaybackPresentationMode?
+    @State private var closeReady = false
+    @State private var arrivalGeneration: UInt64 = 0
+    @State private var legacyArrival: Task<Void, Never>?
+    @State private var visualClosing = false
+    @State private var closeGeneration: UInt64 = 0
+    @State private var legacyClose: Task<Void, Never>?
+    private var docked: Bool { visualMode == .docked }
+    private var expanded: Bool { visualMode == .theatre }
     private var minimizedTabs: Bool { docked && compact }
     private var motion: Animation? { reduceMotion ? nil : .spring(response: 0.46, dampingFraction: 0.88) }
 
-    init(mode: PlaybackPresentationMode?, aspectRatio: Double, showBar: Bool, compact: Bool,
+    init(mode: PlaybackPresentationMode?, aspectRatio: Double, showBar: Bool, compact: Bool, closing: Bool = false,
          showTabs: @escaping () -> Void, expand: @escaping () -> Void, stop: @escaping () -> Void,
+         finishStop: @escaping () -> Void,
          @ViewBuilder feed: @escaping (CGFloat) -> Feed, @ViewBuilder video: @escaping () -> Video,
-         @ViewBuilder theatre: @escaping () -> Theatre) {
-        self.mode = mode; self.aspectRatio = aspectRatio; self.showBar = showBar; self.compact = compact
-        self.showTabs = showTabs; self.expand = expand; self.stop = stop
+         @ViewBuilder theatre: @escaping (CGSize) -> Theatre) {
+        self.mode = mode; self.aspectRatio = aspectRatio; self.showBar = showBar; self.compact = compact; self.closing = closing
+        _visualMode = State(initialValue: mode); _closeReady = State(initialValue: mode == .docked)
+        self.showTabs = showTabs; self.expand = expand; self.stop = stop; self.finishStop = finishStop
         self.feed = feed; self.video = video; self.theatre = theatre
     }
     var body: some View {
         GeometryReader { proxy in
             let layout = PlaybackDockLayout(size: proxy.size, aspectRatio: aspectRatio, docked: docked, compact: minimizedTabs)
             let videoRect = expanded ? layout.theatre : layout.video
+            let navLayout = visualClosing ? PlaybackDockLayout(size: proxy.size, aspectRatio: aspectRatio, docked: false, compact: false) : layout
             ZStack(alignment: .topLeading) {
-                feed(showBar ? layout.reservedHeight : 0)
+                feed(showBar ? navLayout.reservedHeight : 0)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                     .allowsHitTesting(!expanded).accessibilityHidden(expanded)
                     .zIndex(0)
                 if showBar && !expanded {
-                    DockNavigation(compact: minimizedTabs, showTabs: showTabs)
-                        .frame(width: layout.tabs.width, height: layout.tabs.height)
-                        .position(x: layout.tabs.midX, y: layout.tabs.midY)
-                        .transition(.opacity).zIndex(1)
+                    // During the diagonal compact transition the media's
+                    // intermediate rect can intersect the tab bar. Keep the
+                    // clipped navigation surface in front of the actual video.
+                    DockNavigation(compact: minimizedTabs && !visualClosing, showTabs: showTabs)
+                        .frame(width: navLayout.tabs.width, height: navLayout.tabs.height)
+                        .compositingGroup()
+                        .position(x: navLayout.tabs.midX, y: navLayout.tabs.midY)
+                        .transition(.opacity).zIndex(8)
                 }
                 if expanded {
                     Color(uiColor: .systemBackground).ignoresSafeArea()
@@ -103,18 +122,20 @@ struct PlaybackDockScene<Feed: View, Video: View, Theatre: View>: View {
                     Color.clear.modifier(DockGlass(radius: 20))
                         .frame(width: layout.panel.width, height: layout.panel.height)
                         .position(x: layout.panel.midX, y: layout.panel.midY)
+                        .compositingGroup().opacity(visualClosing ? 0 : 1)
                         .allowsHitTesting(false).transition(.opacity).zIndex(3)
                 }
-                if mode != nil {
+                if visualMode != nil {
                     video()
                         .frame(width: videoRect.width, height: videoRect.height)
                         .clipShape(RoundedRectangle(cornerRadius: expanded ? 0 : 15, style: .continuous))
                         .position(x: videoRect.midX, y: videoRect.midY)
+                        .opacity(visualClosing ? 0 : 1)
                         .allowsHitTesting(false).accessibilityHidden(true)
                         .zIndex(4)
                 }
                 if expanded {
-                    theatre().frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+                    theatre(layout.theatre.size).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
                         .transition(.opacity).zIndex(5)
                 } else if docked {
                     Button(action: expand) {
@@ -123,6 +144,7 @@ struct PlaybackDockScene<Feed: View, Video: View, Theatre: View>: View {
                     }
                     .buttonStyle(.plain).accessibilityLabel("Expand stream")
                     .accessibilityIdentifier("dock.expand")
+                    .allowsHitTesting(!closing).accessibilityHidden(closing)
                     .position(x: layout.video.midX, y: layout.video.midY).zIndex(6)
                     Button(action: stop) {
                         Image(systemName: "xmark").font(.caption.weight(.semibold))
@@ -132,14 +154,88 @@ struct PlaybackDockScene<Feed: View, Video: View, Theatre: View>: View {
                     }
                     .buttonStyle(.plain).accessibilityLabel("Stop stream")
                     .accessibilityIdentifier("dock.stop")
+                    .opacity(closeReady && !visualClosing ? 1 : 0)
+                    .allowsHitTesting(closeReady && !closing).accessibilityHidden(!closeReady || closing)
                     .position(x: layout.video.maxX - 18, y: layout.video.minY + 18).zIndex(7)
                 }
             }
             .frame(width: proxy.size.width, height: proxy.size.height)
         }
-        .animation(motion, value: mode)
         .animation(motion, value: compact)
         .animation(motion, value: aspectRatio)
+        .onChange(of: mode) { transition(to: $0) }
+        .onChange(of: closing) { transitionClose(to: $0) }
+        .onDisappear {
+            legacyArrival?.cancel(); arrivalGeneration &+= 1
+            legacyClose?.cancel(); closeGeneration &+= 1
+        }
+    }
+
+    private func transitionClose(to requested: Bool) {
+        closeGeneration &+= 1
+        let generation = closeGeneration
+        legacyClose?.cancel(); legacyClose = nil
+        guard requested else { visualClosing = false; return }
+        let complete = {
+            guard closeGeneration == generation, visualClosing else { return }
+            finishStop()
+        }
+        let fade = Animation.easeOut(duration: PlaybackDockTiming.closeFade)
+        if #available(iOS 17.0, *) {
+            withAnimation(fade, completionCriteria: .removed) { visualClosing = true } completion: { complete() }
+        } else {
+            withAnimation(fade) { visualClosing = true }
+            legacyClose = Task { @MainActor in
+                do { try await Task.sleep(nanoseconds: UInt64(PlaybackDockTiming.legacyRetirementDelay * 1_000_000_000)) }
+                catch { return }
+                complete()
+            }
+        }
+    }
+
+    private func transition(to target: PlaybackPresentationMode?) {
+        arrivalGeneration &+= 1
+        let generation = arrivalGeneration
+        legacyArrival?.cancel(); legacyArrival = nil
+        closeReady = false
+        if target == nil {
+            // A closing panel has already faded; account loss must not retain
+            // a black/stale frame in an outgoing presentation animation.
+            var transaction = Transaction(animation: nil); transaction.disablesAnimations = true
+            withTransaction(transaction) { visualMode = nil }
+            return
+        }
+        guard target == .docked else { withAnimation(motion) { visualMode = target }; return }
+        let reveal = {
+            guard arrivalGeneration == generation, visualMode == .docked else { return }
+            withAnimation(.easeIn(duration: PlaybackDockTiming.closeReveal)) { closeReady = true }
+        }
+        if reduceMotion {
+            visualMode = target; reveal()
+        } else if #available(iOS 17.0, *) {
+            // This is the actual position/size animation transaction, not a
+            // fixed timer guessing when the spring has settled.
+            withAnimation(motion, completionCriteria: .removed) { visualMode = target } completion: { reveal() }
+        } else {
+            withAnimation(motion) { visualMode = target }
+            legacyArrival = Task { @MainActor in
+                do { try await Task.sleep(nanoseconds: UInt64(PlaybackDockTiming.legacyArrivalDelay * 1_000_000_000)) }
+                catch { return }
+                reveal()
+            }
+        }
+    }
+}
+
+// Shared by the real theatre and the coordinate fixture: the controls and
+// details start at precisely the same keyboard-aware bounds as live video.
+struct TheatreVideoSlot<Content: View>: View {
+    let size: CGSize
+    let content: Content
+    init(size: CGSize, @ViewBuilder content: () -> Content) { self.size = size; self.content = content() }
+    var body: some View {
+        content.frame(width: size.width, height: size.height)
+            .clipped().frame(maxWidth: .infinity, alignment: .center)
     }
 }
 

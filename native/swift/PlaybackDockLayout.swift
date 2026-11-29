@@ -5,6 +5,16 @@ import CoreGraphics
 // their own aspect ratio, not the 44pt height of stock music accessories.
 enum PlaybackPresentationMode: Equatable { case theatre, docked }
 
+// The visual exit and owned retirement use one deadline; the SDK's potentially
+// blocking pause/detach comes after the panel has faded out.
+enum PlaybackDockTiming {
+    static let closeFade = 0.22
+    static let legacyRetirementDelay = 0.28
+    static let retirementWatchdog = 1.2
+    static let closeReveal = 0.18
+    static let legacyArrivalDelay = 0.75
+}
+
 struct PlaybackDockLayout: Equatable {
     let theatre: CGRect
     let tabs: CGRect
@@ -18,7 +28,11 @@ struct PlaybackDockLayout: Equatable {
         let tabHeight = min(58, height * 0.15)
         let tabWidth = min(440, max(1, width - 2 * margin))
         let expandedTab = CGRect(x: (width - tabWidth) / 2, y: max(0, height - bottom - tabHeight), width: tabWidth, height: tabHeight)
-        theatre = CGRect(x: 0, y: 0, width: width, height: width * 9 / 16)
+        // The keyboard reduces the shell's usable height. Preserve the
+        // 16:9 header and leave room for the details, chat and composer.
+        let theatreHeight = min(width * 9 / 16, max(height * 0.35, height - 270))
+        let theatreWidth = min(width, theatreHeight == width * 9 / 16 ? width : theatreHeight * 16 / 9)
+        theatre = CGRect(x: (width - theatreWidth) / 2, y: 0, width: theatreWidth, height: theatreHeight)
         guard docked else { tabs = expandedTab; panel = .zero; video = .zero; reservedHeight = bottom + tabHeight + 8; return }
         let ratio = CGFloat(aspectRatio.isFinite && (0.25...4).contains(aspectRatio) ? aspectRatio : 16.0 / 9.0)
         if compact {

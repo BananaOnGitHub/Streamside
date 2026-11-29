@@ -13,6 +13,8 @@ import Foundation
     }
     @Published private(set) var item: Item?
     @Published private(set) var aspectRatio = 16.0 / 9.0
+    @Published private(set) var dockClosing = false
+    private var retirement: Task<Void, Never>?
     private var ratioObservation: AnyCancellable?
     private var valid: () -> Bool = { false }
     var changed: (PlaybackPresentationMode?) -> Void = { _ in }
@@ -21,7 +23,7 @@ import Foundation
     func open(channel: FollowedChannel, account: StreamsideAccount?, shared: TheatrePlayback? = nil,
               valid: @escaping () -> Bool, prepare: (TheatrePlayback) -> Void) -> Bool {
         guard canBrowse, valid(), channel.isLive, channel.playbackAllowed else { return false }
-        if shared == nil, let item, item.mode == .docked, item.channel.id == channel.id, item.account == account {
+        if shared == nil, !dockClosing, let item, item.mode == .docked, item.channel.id == channel.id, item.account == account {
             return expand()
         }
         stop()
@@ -47,18 +49,38 @@ import Foundation
         return true
     }
     @discardableResult func expand() -> Bool {
-        guard var current = item, current.mode == .docked, valid() else { return false }
+        guard !dockClosing, var current = item, current.mode == .docked, valid() else { return false }
         current.mode = .theatre; item = current; changed(.theatre)
         return true
     }
     func validateAccount(_ state: NativeServiceState) {
         if let item, state.session != .authenticated || state.account != item.account { stop() }
     }
+    // Explicit dock close is a two-step transaction. Keep the surface alive
+    // for the fade, silence stream audio immediately, then retire the SDK.
+    // Account loss/replacement/background can still stop immediately.
+    @discardableResult func requestDockStop() -> Bool {
+        guard !dockClosing, let current = item, current.mode == .docked else { return false }
+        dockClosing = true
+        current.playback.setMuted(true)
+        let id = current.id
+        retirement = Task { @MainActor [weak self] in
+            do { try await Task.sleep(nanoseconds: UInt64(PlaybackDockTiming.retirementWatchdog * 1_000_000_000)) }
+            catch { return }
+            self?.stop(id: id)
+        }
+        return true
+    }
+    func finishDockStop(id: UUID) {
+        guard dockClosing, item?.id == id else { return }
+        stop(id: id)
+    }
     func stop(id: UUID? = nil) {
         guard let current = item, id == nil || id == current.id else { return }
+        retirement?.cancel(); retirement = nil
         ratioObservation = nil
-        item = nil; aspectRatio = 16.0 / 9.0; valid = { false }
+        item = nil; dockClosing = false; aspectRatio = 16.0 / 9.0; valid = { false }
         current.playback.stop(); changed(nil)
     }
-    func cancelPendingConsent() { if item?.playback.contentGate != nil { stop() } }
+    func cancelPendingConsent() { if dockClosing || item?.playback.contentGate != nil { stop() } }
 }

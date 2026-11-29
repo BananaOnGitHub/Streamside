@@ -476,6 +476,15 @@ import CoreGraphics
                 precondition(full.theatre.minY == 0 && full.theatre.width == size.width)
             }
         }
+        let regularTheatre = PlaybackDockLayout(size: CGSize(width: 402, height: 780), aspectRatio: 16.0 / 9.0, docked: false, compact: false).theatre
+        for height in [CGFloat(340), 390, 420, 450] {
+            let constrained = PlaybackDockLayout(size: CGSize(width: 402, height: height), aspectRatio: 16.0 / 9.0, docked: false, compact: false).theatre
+            precondition(constrained.width < regularTheatre.width && constrained.height < regularTheatre.height)
+            precondition(abs(Double(constrained.width / constrained.height) - 16.0 / 9.0) < 0.001)
+            precondition(constrained.minY == 0 && abs(constrained.midX - regularTheatre.midX) < 0.001)
+            precondition(constrained.maxY < height && height - constrained.height >= min(270, height * 0.65) - 1)
+        }
+        precondition(PlaybackDockTiming.legacyRetirementDelay > PlaybackDockTiming.closeFade && PlaybackDockTiming.retirementWatchdog > PlaybackDockTiming.legacyRetirementDelay)
         var dockScroll = PlaybackDockScroll()
         precondition(!dockScroll.update(from: 0, to: 8) && !dockScroll.compact)
         precondition(dockScroll.update(from: 8, to: 40) && dockScroll.compact)

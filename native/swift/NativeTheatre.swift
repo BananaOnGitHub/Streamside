@@ -7,6 +7,7 @@ struct TheatreContent: View {
     let minimize: () -> Void
     let stop: () -> Void
     let account: StreamsideAccount?
+    let videoSize: CGSize
     @ObservedObject var playback: TheatrePlayback
     @State private var controls = PlayerControlsVisibility()
     @State private var infoProgress = 0.0
@@ -82,36 +83,38 @@ struct TheatreContent: View {
     }
 
     private func interact() { controls.reveal(now: ProcessInfo.processInfo.systemUptime) }
-    init(channel: FollowedChannel, services: NativeServices, playback: TheatrePlayback, minimize: @escaping () -> Void, stop: @escaping () -> Void) {
+    init(channel: FollowedChannel, services: NativeServices, playback: TheatrePlayback, videoSize: CGSize, minimize: @escaping () -> Void, stop: @escaping () -> Void) {
         self.channel = channel; self.services = services; self.minimize = minimize; self.stop = stop
-        self.account = services.state.account; self.playback = playback
+        self.account = services.state.account; self.playback = playback; self.videoSize = videoSize
     }
     var body: some View {
         VStack(spacing: 0) {
-            if let gate = playback.contentGate {
-                // The canvas owns video geometry, not the warning's ideal size.
-                Color.black.aspectRatio(16.0 / 9.0, contentMode: .fit)
-                    .overlay { MarkedContentWarning(gate: gate) }
-            } else if playback.localTest != nil {
-                Color.clear.aspectRatio(16.0 / 9.0, contentMode: .fit)
-                    .overlay(alignment: .topLeading) {
-                        Button(action: minimize) {
-                            Image(systemName: "chevron.down").padding(12).background(.regularMaterial, in: Circle())
-                        }.accessibilityLabel("Minimize local test stream").padding(8)
+            TheatreVideoSlot(size: videoSize) {
+                if let gate = playback.contentGate {
+                    // The canvas owns video geometry, not the warning's ideal size.
+                    Color.black.aspectRatio(16.0 / 9.0, contentMode: .fit)
+                        .overlay { MarkedContentWarning(gate: gate) }
+                } else if playback.localTest != nil {
+                    Color.clear.aspectRatio(16.0 / 9.0, contentMode: .fit)
+                        .overlay(alignment: .topLeading) {
+                            Button(action: minimize) {
+                                Image(systemName: "chevron.down").padding(12).background(.regularMaterial, in: Circle())
+                            }.accessibilityLabel("Minimize local test stream").padding(8)
+                        }
+                } else if playback.native != nil {
+                    PlayerCanvas(toggleControls: {
+                        SSNPlayerControlEvent(0)
+                        controls.toggle(now: ProcessInfo.processInfo.systemUptime)
+                    }) {
+                        PlayerControls(visible: controls.visible, channel: currentChannel, clock: services.clock,
+                                       paused: playback.paused, muted: playback.muted,
+                                       close: minimize, pause: playback.togglePaused,
+                                       mute: playback.toggleMuted, interact: interact,
+                                       presentationChanged: { overlayPresented = $0 },
+                                       closeTitle: "Minimize stream", qualities: playback.qualities, preferredQuality: playback.preferredQuality,
+                                       effectiveQuality: playback.effectiveQuality, selectQuality: playback.selectQuality,
+                                       motionTargetChanged: { infoProgress = $0 })
                     }
-            } else if playback.native != nil {
-                PlayerCanvas(toggleControls: {
-                    SSNPlayerControlEvent(0)
-                    controls.toggle(now: ProcessInfo.processInfo.systemUptime)
-                }) {
-                    PlayerControls(visible: controls.visible, channel: currentChannel, clock: services.clock,
-                                   paused: playback.paused, muted: playback.muted,
-                                   close: minimize, pause: playback.togglePaused,
-                                   mute: playback.toggleMuted, interact: interact,
-                                   presentationChanged: { overlayPresented = $0 },
-                                   closeTitle: "Minimize stream", qualities: playback.qualities, preferredQuality: playback.preferredQuality,
-                                   effectiveQuality: playback.effectiveQuality, selectQuality: playback.selectQuality,
-                                   motionTargetChanged: { infoProgress = $0 })
                 }
             }
             VStack(alignment: .leading, spacing: 8) {

@@ -138,6 +138,22 @@ import Foundation
         let shared = TheatrePlayback(channel: channel.username, preview: true); shared.start()
         precondition(presentation.open(channel: channel, account: account, shared: shared, valid: { true }, prepare: { _ in fatalError("Shared Watch must not configure twice") }))
         precondition(presentation.item?.playback === shared && shared.native?.starts == 1 && !shared.muted)
+        let closingID = presentation.item!.id
+        precondition(presentation.minimize() && presentation.requestDockStop())
+        precondition(presentation.dockClosing && presentation.item?.id == closingID && shared.native?.phase == 3 && shared.muted)
+        precondition(!presentation.expand() && !presentation.requestDockStop(), "Closing video remains single-owner and cannot be reopened")
+        presentation.finishDockStop(id: UUID())
+        precondition(presentation.item?.id == closingID && shared.native?.phase == 3)
+        presentation.finishDockStop(id: closingID)
+        precondition(presentation.item == nil && shared.native?.phase == 0 && !presentation.dockClosing)
+        // A stale completion or watchdog from a closing stream must never
+        // retire the replacement session.
+        precondition(presentation.open(channel: channel, account: account, valid: { true }, prepare: { _ in }))
+        let stale = presentation.item!, staleNative = stale.playback.native!
+        precondition(presentation.minimize() && presentation.requestDockStop())
+        precondition(presentation.open(channel: second, account: account, valid: { true }, prepare: { _ in }))
+        presentation.finishDockStop(id: stale.id)
+        precondition(staleNative.phase == 0 && presentation.item?.channel.id == second.id && presentation.item?.playback.native?.phase == 3 && !presentation.dockClosing)
         presentation.stop()
         precondition(presentation.open(channel: channel, account: account, valid: { true }, prepare: { playback in
             playback.configureContentGate { completion in
@@ -148,6 +164,6 @@ import Foundation
         precondition(!presentation.minimize() && presentation.item?.playback.native?.starts == 0)
         presentation.cancelPendingConsent(); precondition(presentation.item == nil)
         print("INLINE_ADMISSION PASS: deferred media; one label request; discard-on-close; same-facade Watch; thumbnail choice before start; cancelled late result; rebound Close")
-        print("MINI_PLAYER_OWNERSHIP PASS: one facade, mode changes, same-channel reopen, replacement, account loss, shared Watch and pending consent")
+        print("MINI_PLAYER_OWNERSHIP PASS: one facade, mode changes, same-channel reopen, replacement, account loss, shared Watch, pending consent and fade-before-retirement")
     }
 }

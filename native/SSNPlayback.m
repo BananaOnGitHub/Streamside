@@ -175,6 +175,13 @@ static void reportPlayback(void) {
     else ((void(*)(id,SEL,id,BOOL))objc_msgSend)(_player,ss("setQuality:adaptive:"),objects[chosen],YES);
     [_appliedQuality release];_appliedQuality=[chosen copy];
 }
+- (double)videoAspectRatio {
+    if(!_player) return 0;
+    CGSize size=((CGSize(*)(id,SEL))objc_msgSend)(_player,ss("videoSize"));
+    if(!isfinite(size.width)||!isfinite(size.height)||size.width<=0||size.height<=0) return 0;
+    double ratio=size.width/size.height;
+    return ratio>=0.25&&ratio<=4?ratio:0;
+}
 - (BOOL)isPaused { return _paused; }
 - (BOOL)isMuted { return _muted; }
 - (void)observeMute {

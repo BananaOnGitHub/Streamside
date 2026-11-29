@@ -1,12 +1,13 @@
 import SwiftUI
 import UIKit
 
-private struct TheatreContent: View {
+struct TheatreContent: View {
     let channel: FollowedChannel
     @ObservedObject var services: NativeServices
-    let close: () -> Void
+    let minimize: () -> Void
+    let stop: () -> Void
     let account: StreamsideAccount?
-    @StateObject private var playback: TheatrePlayback
+    @ObservedObject var playback: TheatrePlayback
     @State private var controls = PlayerControlsVisibility()
     @State private var infoProgress = 0.0
     @AppStorage(PlayerPreferences.animationKey) private var storedAnimation = PlayerControlAnimation.vertical.rawValue
@@ -81,9 +82,9 @@ private struct TheatreContent: View {
     }
 
     private func interact() { controls.reveal(now: ProcessInfo.processInfo.systemUptime) }
-    init(channel: FollowedChannel, services: NativeServices, playback: TheatrePlayback, close: @escaping () -> Void) {
-        self.channel = channel; self.services = services; self.close = close; self.account = services.state.account
-        _playback = StateObject(wrappedValue: playback)
+    init(channel: FollowedChannel, services: NativeServices, playback: TheatrePlayback, minimize: @escaping () -> Void, stop: @escaping () -> Void) {
+        self.channel = channel; self.services = services; self.minimize = minimize; self.stop = stop
+        self.account = services.state.account; self.playback = playback
     }
     var body: some View {
         VStack(spacing: 0) {
@@ -92,29 +93,29 @@ private struct TheatreContent: View {
                 Color.black.aspectRatio(16.0 / 9.0, contentMode: .fit)
                     .overlay { MarkedContentWarning(gate: gate) }
             } else if playback.localTest != nil {
-                LocalTestMedia().aspectRatio(16.0 / 9.0, contentMode: .fit)
+                Color.clear.aspectRatio(16.0 / 9.0, contentMode: .fit)
                     .overlay(alignment: .topLeading) {
-                        Button { playback.stop(); close() } label: {
+                        Button(action: minimize) {
                             Image(systemName: "chevron.down").padding(12).background(.regularMaterial, in: Circle())
-                        }.accessibilityLabel("Close local test stream").padding(8)
+                        }.accessibilityLabel("Minimize local test stream").padding(8)
                     }
-            } else if let native = playback.native {
-                PlayerCanvas(surface: native.view, toggleControls: {
+            } else if playback.native != nil {
+                PlayerCanvas(toggleControls: {
                     SSNPlayerControlEvent(0)
                     controls.toggle(now: ProcessInfo.processInfo.systemUptime)
                 }) {
                     PlayerControls(visible: controls.visible, channel: currentChannel, clock: services.clock,
                                    paused: playback.paused, muted: playback.muted,
-                                   close: { playback.stop(); close() }, pause: playback.togglePaused,
+                                   close: minimize, pause: playback.togglePaused,
                                    mute: playback.toggleMuted, interact: interact,
                                    presentationChanged: { overlayPresented = $0 },
-                                   qualities: playback.qualities, preferredQuality: playback.preferredQuality,
+                                   closeTitle: "Minimize stream", qualities: playback.qualities, preferredQuality: playback.preferredQuality,
                                    effectiveQuality: playback.effectiveQuality, selectQuality: playback.selectQuality,
                                    motionTargetChanged: { infoProgress = $0 })
                 }
             }
             VStack(alignment: .leading, spacing: 8) {
-                Button { playback.stop(); SSNSwiftUIHost.profileFromTheatre(currentChannel) } label: {
+                Button { SSNSwiftUIHost.profileFromTheatre(currentChannel) } label: {
                     HStack(spacing: 10) {
                     RemoteChannelImage(url: currentChannel.avatarURL, images: services.images,
                         generation: services.imageGeneration, localImage: currentChannel.localTest == nil ? nil : LocalTestArtwork.avatar, avatar: true)
@@ -150,27 +151,24 @@ private struct TheatreContent: View {
                             canSend: chatSendAvailable, send: sendChatMessage, resolveCheers: resolveCheerCatalogue)
             }
         }
-        .background(Color(uiColor: .systemBackground))
-        .onAppear { playback.startIfNeeded(); interact() }
-        .onDisappear { playback.stop() }
+        .onAppear { interact() }
         .task {
             while !Task.isCancelled {
-                playback.update()
                 controls.tick(now: ProcessInfo.processInfo.systemUptime,
                               keepVisible: playback.contentGate != nil || overlayPresented || voiceOver)
                 do { try await Task.sleep(nanoseconds: 250_000_000) } catch { return }
             }
         }
         .onChange(of: services.state.session) { session in
-            if session != .authenticated { playback.stop(); close() }
+            if session != .authenticated { stop() }
         }
-        .onChange(of: services.state.account) { if $0 != account { playback.stop(); close() } }
+        .onChange(of: services.state.account) { if $0 != account { stop() } }
         .onReceive(NotificationCenter.default.publisher(for: UIApplication.didBecomeActiveNotification)) { _ in
             chatActive = true
         }
         .onReceive(NotificationCenter.default.publisher(for: UIApplication.willResignActiveNotification)) { _ in
             chatActive = false
-            if playback.contentGate != nil { playback.stop(); close() }
+            if playback.contentGate != nil { stop() }
         }
         .onReceive(NotificationCenter.default.publisher(for: UIAccessibility.voiceOverStatusDidChangeNotification)) { _ in
             voiceOver = UIAccessibility.isVoiceOverRunning; interact()
@@ -186,31 +184,24 @@ private struct TheatreContent: View {
     }
 }
 
-// This controller owns only the theatre presentation. Twitch's application,
-// scene delegate, authentication coordinator and guarded root remain intact.
-private final class PortraitTheatreController: UIHostingController<TheatreContent> {
-    override var supportedInterfaceOrientations: UIInterfaceOrientationMask { .portrait }
-    override var preferredInterfaceOrientationForPresentation: UIInterfaceOrientation { .portrait }
-    override var shouldAutorotate: Bool { false }
-    override func viewDidAppear(_ animated: Bool) {
-        super.viewDidAppear(animated)
-        setNeedsUpdateOfSupportedInterfaceOrientations()
-        view.window?.windowScene?.requestGeometryUpdate(.iOS(interfaceOrientations: .portrait))
-    }
-}
-
-@MainActor
-enum NativeTheatre {
-    static func controller(channel: FollowedChannel, services: NativeServices, playback: TheatrePlayback? = nil, close: @escaping () -> Void) -> UIViewController {
-        let owned = playback ?? TheatrePlayback(channel: channel.username, localTest: channel.localTest)
-        let account = services.state.account
-        owned.bindContentOwner(valid: {
-            UIApplication.shared.applicationState == .active && SSNNavigationPermitted() &&
-            services.state.session == .authenticated && services.state.account == account
-        }, close: close)
-        if playback == nil { services.prepareContentGate(channel, playback: owned) }
-        let controller = PortraitTheatreController(rootView: TheatreContent(channel: channel, services: services, playback: owned, close: close))
-        controller.modalPresentationStyle = .fullScreen
-        return controller
+// One view identity per owned playback, independent of theatre/dock state.
+struct PlaybackMedia: View {
+    @ObservedObject var playback: TheatrePlayback
+    var body: some View {
+        ZStack {
+            Color.black
+            if playback.contentGate == nil {
+                if playback.localTest != nil { LocalTestMedia() }
+                else if let native = playback.native {
+                    PassivePlayerSurface(surface: native.view)
+                }
+            }
+        }
+        .task {
+            while !Task.isCancelled {
+                playback.update()
+                do { try await Task.sleep(nanoseconds: 250_000_000) } catch { return }
+            }
+        }
     }
 }

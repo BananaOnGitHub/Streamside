@@ -13,7 +13,7 @@ public final class SSNSwiftUIHost: NSObject {
     private static var diagnosticsController: UIViewController?
     private static var gestureTarget: SSNSwiftUIHost?
     private static var baseline = false
-    private static var theatreController: UIViewController?
+    private static var playbackPresentation: PlaybackPresentation?
     private static var previewID: UUID?
     private static var profileController: UIViewController? { nativeController?.profile }
 
@@ -37,8 +37,11 @@ public final class SSNSwiftUIHost: NSObject {
         baseline = !native
         if native, let services {
             retainAuthenticationRoot(window.rootViewController)
-            let shell = UIHostingController(rootView: StreamsideShell(services: services))
+            let presentation = PlaybackPresentation()
+            playbackPresentation = presentation
+            let shell = UIHostingController(rootView: StreamsideShell(services: services, presentation: presentation))
             let controller = ProfileNavigationController(root: shell)
+            presentation.changed = { [weak controller] mode in controller?.setTheatrePresented(mode == .theatre) }
             nativeController = controller
             if !SSNInstallWindowOwnership(window, controller) {
                 // Keep diagnostics accessible; never claim guarded ownership.
@@ -80,11 +83,14 @@ public final class SSNSwiftUIHost: NSObject {
         guard channel.localTest == nil || Self.services?.localTestsAvailable == true,
               SSNNavigationPermitted(), rootOwner() == 1, channel.isLive, channel.playbackAllowed,
               let services, services.state.session == .authenticated,
-              theatreController == nil, profileController == nil, previewID == nil,
+              playbackPresentation?.canBrowse == true, profileController == nil, previewID == nil,
               nativeController?.presentedViewController == nil else { return nil }
         return NativeQuickLook.session(channel: channel, services: services, source: source, claim: { id in
             guard SSNNavigationPermitted(), rootOwner() == 1, previewID == nil,
-                  theatreController == nil, profileController == nil, services.state.session == .authenticated else { return false }
+                  playbackPresentation?.canBrowse == true, profileController == nil, services.state.session == .authenticated else { return false }
+            // Only relinquish a minimized stream on committed preview display,
+            // not on a cancelled thumbnail hold. Never overlap audio leases.
+            playbackPresentation?.stop()
             previewID = id; return true
         }, release: { id in if previewID == id { previewID = nil } }, handoff: { playback in
             beginPlayback(channel, sharedPlayback: playback)
@@ -97,33 +103,20 @@ public final class SSNSwiftUIHost: NSObject {
               channel.isLive, channel.playbackAllowed,
               let services, services.state.session == .authenticated,
               let root = nativeController, root.presentedViewController == nil,
-              theatreController == nil, profileController == nil, previewID == nil else { return false }
-        let controller = NativeTheatre.controller(channel: channel, services: services, playback: sharedPlayback, close: { endPlayback() })
-        if sharedPlayback != nil { controller.modalTransitionStyle = .crossDissolve }
-        theatreController = controller
-        root.present(controller, animated: true) {
-            if let sharedPlayback {
-                guard controller.presentingViewController != nil, rootOwner() == 1,
-                      services.state.session == .authenticated, sharedPlayback.native?.errorCode != 1 else {
-                    sharedPlayback.stop(); return
-                }
-                sharedPlayback.enterTheatre()
-            }
-        }
-        return true
-    }
-    static func endPlayback() {
-        guard let controller = theatreController, !controller.isBeingDismissed else { return }
-        controller.dismiss(animated: true) {
-            if theatreController === controller { theatreController = nil }
-        }
+              playbackPresentation?.canBrowse == true, profileController == nil, previewID == nil else { return false }
+        guard let presentation = playbackPresentation else { return false }
+        let account = services.state.account
+        return presentation.open(channel: channel, account: account, shared: sharedPlayback, valid: {
+            UIApplication.shared.applicationState == .active && SSNNavigationPermitted() && rootOwner() == 1 &&
+            services.state.session == .authenticated && services.state.account == account
+        }, prepare: { services.prepareContentGate(channel, playback: $0) })
     }
 
     static func beginProfile(_ channel: FollowedChannel) -> Bool {
         guard SSNNavigationPermitted(), rootOwner() == 1, let services,
               services.state.session == .authenticated, !channel.channelID.isEmpty,
               let root = nativeController, root.presentedViewController == nil,
-              theatreController == nil, profileController == nil, previewID == nil else { return false }
+              playbackPresentation?.canBrowse == true, profileController == nil, previewID == nil else { return false }
         let account = services.state.account
         let controller = NativeProfile.controller(channel: channel, services: services, close: { [weak root] in
             root?.closeProfile()
@@ -134,16 +127,16 @@ public final class SSNSwiftUIHost: NSObject {
                 if !beginPlayback(channel, sharedPlayback: playback) { playback.stop() }
             }
         })
+        guard root.transitionCoordinator == nil else { return false }
+        playbackPresentation?.stop()
         return root.openProfile(controller)
     }
-    // Entering a profile from theatre retires that player first. There is never
-    // a hidden audible theatre underneath the profile's muted inline player.
+    // Profiles still own their muted inline preview. Retire the audible
+    // playback before showing a profile rather than contend for audio leases.
     static func profileFromTheatre(_ channel: FollowedChannel) {
-        guard let controller = theatreController, !controller.isBeingDismissed else { return }
-        controller.dismiss(animated: true) {
-            if theatreController === controller { theatreController = nil }
-            _ = beginProfile(channel)
-        }
+        guard playbackPresentation?.item?.mode == .theatre else { return }
+        playbackPresentation?.stop()
+        _ = beginProfile(channel)
     }
 
     public static func beginSignIn() -> Bool {
@@ -171,6 +164,7 @@ public final class SSNSwiftUIHost: NSObject {
 
     @objc public static func accountStateChanged() {
         services?.reloadSnapshot()
+        if let state = services?.state { playbackPresentation?.validateAccount(state) }
         guard let state = services?.state, authenticationController != nil,
               AuthenticationReturn.shouldReturn(session: state.session) else { return }
         finishAuthentication(verified: true)

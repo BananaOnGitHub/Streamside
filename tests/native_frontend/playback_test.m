@@ -8,6 +8,7 @@
 #include "SSNPlaybackRequest.h"
 #include <stdlib.h>
 #include <string.h>
+#include <math.h>
 #include <stdatomic.h>
 #include <objc/runtime.h>
 static BOOL authorized=YES,pending;
@@ -250,7 +251,7 @@ static void waitUntil(BOOL (^condition)(void),NSTimeInterval deadline,void (^com
     BOOL fallback=[_playback.effectiveQuality isEqual:@"auto"]&&[_playback.preferredQuality isEqual:@"480p"];
     reducedQualities=NO;[_playback performSelector:@selector(tick:) withObject:nil];
     [self record:@"quality_selection" passed:listed&&selected&&fallback&&[_playback.effectiveQuality isEqual:@"480p"]&&requests==beforeQualityRequests&&created==beforeQualityPlayers&&_playback.isMuted];
-    [self record:@"playing_observed" passed:observed&&_playback.phase==3&&decodedEvents==1];
+    [self record:@"playing_observed" passed:observed&&_playback.phase==3&&decodedEvents==1&&fabs(_playback.videoAspectRatio-16.0/9.0)<0.001];
     [self record:@"source_encoding" passed:sourceEncoding];
     [self record:@"preview_muted_before_load" passed:mutedBeforeLoad&&_playback.isMuted&&observedMuteActual];
     AVAudioSession *audio=AVAudioSession.sharedInstance;float volume=audio.outputVolume;

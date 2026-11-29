@@ -41,11 +41,11 @@ class ComponentAdmission(unittest.TestCase):
             pin = config["toolchain"]
             compiler = dict(source_revision=self.revision, proof_id=proof, mode=mode, transferred_inputs=config["inputs"],
                             xcode="Xcode " + pin["xcode_version"] + "\nBuild version " + pin["xcode_build"], sdk_version=pin["iphoneos_sdk"],
-                            model_tests="PASS: synthetic fixture\nPASS: read-only chat parsing\nPASS: Twitch emote ranges",
-                            uikit_ownership_tests=dict(quicklook_receipt=dict(passed=True,failures=[],source_target=True,hold_cancellation=True,unblocked_return=True,dismiss_before_handoff=True,single_handoff=True,teardown=True,all_tags_wrap=True,lifecycle_cancellation=True,consent_before_preview=True),controls_ui_receipt=dict(passed=True,tests=8,styles=['glass','plain'],motion_frames=True,motion_sampling_scale=3,motion_pixels=True,motion_synchronized=True,motion_all_regions=True,motion_shared_travel=True,thumbnail_coordinates=True,preview_panel=True,source_anchored_preview=True,source_animation=True,hold_feedback=True,swipe_dismissal=True,verification_settings=True,real_video_clipping=True,marked_content=True,inline_consent=True,pending_watch=True,resolution_selection=True,channel_profile=True,profile_previews=True,chat_catch_up=True,chat_rich_text=True) if mode=='native' else None,launch_receipt=[dict(stage=i,passed=True,native=i!=1,pending=i==0,origin=2 if i==1 else 1) for i in range(3)],playback_receipt={k:True for k in ['passed','background_resume','account_stop','cancellation','teardown','source_encoding','playing_observed','local_pause_resume','paused_frame','stream_only_mute','control_intent_retained','preview_muted_before_load','preview_mixes_audio','theatre_audio_promotion','preview_cold_audio','async_retirement','audio_preparation_cancellation','audio_retirement_ordering','vaft_lifetime','pending_consent_promotion','quality_selection','quality_restoration','quality_teardown','latency_policy','latency_sampling']},title_interaction_receipt=dict(title_measurement=True,haptic_pattern=True),clock_receipt=dict(passed=True,ticking=True,paused=True,resumed=True),result="PASS",receipt=dict(passed=True,native=mode=="native",blocked=2 if mode=="native" else 0,failures=0)), codesign="ad-hoc; IPA still requires device-authorized re-signing")
+                            model_tests="PASS: synthetic fixture\nPASS: read-only chat parsing\nPASS: Twitch emote ranges\nPASS: mini-player dock geometry",
+                            uikit_ownership_tests=dict(quicklook_receipt=dict(passed=True,failures=[],source_target=True,hold_cancellation=True,unblocked_return=True,dismiss_before_handoff=True,single_handoff=True,teardown=True,all_tags_wrap=True,lifecycle_cancellation=True,consent_before_preview=True),controls_ui_receipt=dict(passed=True,tests=9,styles=['glass','plain'],motion_frames=True,motion_sampling_scale=3,motion_pixels=True,motion_synchronized=True,motion_all_regions=True,motion_shared_travel=True,thumbnail_coordinates=True,preview_panel=True,source_anchored_preview=True,source_animation=True,hold_feedback=True,swipe_dismissal=True,verification_settings=True,real_video_clipping=True,marked_content=True,inline_consent=True,pending_watch=True,resolution_selection=True,channel_profile=True,profile_previews=True,chat_catch_up=True,chat_rich_text=True,mini_player_dock=True) if mode=='native' else None,launch_receipt=[dict(stage=i,passed=True,native=i!=1,pending=i==0,origin=2 if i==1 else 1) for i in range(3)],playback_receipt={k:True for k in ['passed','background_resume','account_stop','cancellation','teardown','source_encoding','playing_observed','local_pause_resume','paused_frame','stream_only_mute','control_intent_retained','preview_muted_before_load','preview_mixes_audio','theatre_audio_promotion','preview_cold_audio','async_retirement','audio_preparation_cancellation','audio_retirement_ordering','vaft_lifetime','pending_consent_promotion','quality_selection','quality_restoration','quality_teardown','latency_policy','latency_sampling']},title_interaction_receipt=dict(title_measurement=True,haptic_pattern=True),clock_receipt=dict(passed=True,ticking=True,paused=True,resumed=True),result="PASS",receipt=dict(passed=True,native=mode=="native",blocked=2 if mode=="native" else 0,failures=0)), codesign="ad-hoc; IPA still requires device-authorized re-signing")
             compiler["profile_tests"]=dict(native=True,model=True)
             compiler["development_tools"]=mode=="native"
-            compiler["marked_content_tests"]=dict(passed=True,consent=True,preferences=True,cancellation=True,native_request=True,inline_admission=True)
+            compiler["marked_content_tests"]=dict(passed=True,consent=True,preferences=True,cancellation=True,native_request=True,inline_admission=True,mini_player_ownership=True)
             compiler["adblock_tests"]={k:True for k in ["passed","default_enabled","disabled_passthrough","baseline_untouched","native_tokens","clean_alternate","fallback_segments","stream_isolation","cancellation","account_change","preference_restoration"]}
             (directory / "compiler.json").write_text(json.dumps(compiler))
             (directory / (FRAMEWORK + ".framework") / "Info.plist").write_bytes(plistlib.dumps(framework_info(mode, proof, self.revision)))
@@ -122,6 +122,17 @@ class ComponentAdmission(unittest.TestCase):
         changed=json.loads(json.dumps(original));changed['marked_content_tests'].pop('inline_admission')
         path.write_text(json.dumps(changed));self.record()
         with self.assertRaisesRegex(ValueError,'Marked-content'):verify(self.directory,self.revision)
+
+    def test_missing_mini_player_validation_is_rejected(self):
+        path=self.directory/'native/compiler.json'
+        original=json.loads(path.read_text())
+        for field,key in [('marked_content_tests','mini_player_ownership'),('controls_ui_receipt','mini_player_dock')]:
+            with self.subTest(key=key):
+                changed=json.loads(json.dumps(original))
+                container=changed['uikit_ownership_tests'][field] if field=='controls_ui_receipt' else changed[field]
+                container.pop(key)
+                path.write_text(json.dumps(changed));self.record()
+                with self.assertRaises(ValueError):verify(self.directory,self.revision)
 
     def test_missing_vaft_validation_is_rejected(self):
         path=self.directory/'native/compiler.json'

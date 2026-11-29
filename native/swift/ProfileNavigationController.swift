@@ -5,6 +5,21 @@ import UIKit
     private(set) var profile: UIViewController?
     private var closing = false
     private var afterPop: (() -> Void)?
+    private var theatrePresented = false
+
+    override var supportedInterfaceOrientations: UIInterfaceOrientationMask {
+        theatrePresented ? .portrait : super.supportedInterfaceOrientations
+    }
+    override var preferredInterfaceOrientationForPresentation: UIInterfaceOrientation {
+        theatrePresented ? .portrait : super.preferredInterfaceOrientationForPresentation
+    }
+    override var shouldAutorotate: Bool { theatrePresented ? false : super.shouldAutorotate }
+    func setTheatrePresented(_ value: Bool) {
+        guard theatrePresented != value else { return }
+        theatrePresented = value
+        setNeedsUpdateOfSupportedInterfaceOrientations()
+        if value { viewIfLoaded?.window?.windowScene?.requestGeometryUpdate(.iOS(interfaceOrientations: .portrait)) }
+    }
 
     init(root: UIViewController) {
         super.init(rootViewController: root)

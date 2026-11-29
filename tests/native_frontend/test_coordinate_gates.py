@@ -13,8 +13,9 @@ from controls_ui import EXPECTED, SELECTED_SUITE_FINISHED, SELECTED_SUITE_PASSED
 
 class CoordinateGates(unittest.TestCase):
     names = ['testChatCatchUp', 'testMarkedContentConsent', 'testGlassControls', 'testPlainControls',
-             'testPreviewPanelLayoutAndActions', 'testThumbnailHoldAndTap', 'testChannelProfile', 'testProfilePreviews']
+             'testPreviewPanelLayoutAndActions', 'testThumbnailHoldAndTap', 'testChannelProfile', 'testProfilePreviews', 'testMiniPlayerDock']
     markers = {
+        'testMiniPlayerDock': ['MINI_PLAYER_DOCK'],
         'testChannelProfile': ['CHANNEL_PROFILE_UI'],
         'testProfilePreviews': ['PROFILE_PREVIEWS'],
         'testChatCatchUp': ['CHAT_CATCH_UP', 'CHAT_RICH_TEXT'],
@@ -62,15 +63,15 @@ class CoordinateGates(unittest.TestCase):
                     self.assertEqual(run_controls_ui(root, root, 'owned-device', run), EXPECTED)
             return calls
 
-    def test_eight_independent_required_gates_with_unique_result_bundles(self):
+    def test_nine_independent_required_gates_with_unique_result_bundles(self):
         calls = self.exercise()
         tests = [(args, opts) for args, opts in calls if 'test-without-building' in args]
-        self.assertEqual(len(tests), 8)
+        self.assertEqual(len(tests), 9)
         selections = [next(a for a in args if a.startswith('-only-testing:')).rsplit('/', 1)[-1] for args, _ in tests]
         self.assertEqual(selections, self.names)
         bundles = [args[args.index('-resultBundlePath') + 1] for args, _ in tests]
-        self.assertEqual(len(set(bundles)), 8)
-        self.assertEqual([opts['timeout'] for _, opts in tests], [300, 300, 300, 300, 600, 300, 300, 300])
+        self.assertEqual(len(set(bundles)), 9)
+        self.assertEqual([opts['timeout'] for _, opts in tests], [300, 300, 300, 300, 600, 300, 300, 300, 300])
         self.assertTrue(all(opts['finalization'] == (SELECTED_SUITE_FINISHED, 120) for _, opts in tests))
         for name, (_, opts) in zip(self.names, tests):
             pattern, seconds = opts['startup']
@@ -102,7 +103,7 @@ class CoordinateGates(unittest.TestCase):
     def test_silent_startup_stall_reboots_once_and_runs_every_gate(self):
         calls = self.exercise(startup_stalls={'testMarkedContentConsent': ['Writing result bundle']})
         tests = [args for args, _ in calls if 'test-without-building' in args]
-        self.assertEqual(len(tests), 9)
+        self.assertEqual(len(tests), 10)
         recovery = [args for args, _ in calls if 'simctl' in args]
         self.assertEqual(recovery, [
             ['xcrun', 'simctl', 'shutdown', 'owned-device'],
@@ -110,7 +111,7 @@ class CoordinateGates(unittest.TestCase):
             ['xcrun', 'simctl', 'bootstatus', 'owned-device', '-b'],
         ])
         bundles = [Path(args[args.index('-resultBundlePath') + 1]).name for args in tests]
-        self.assertEqual(len(set(bundles)), 9)
+        self.assertEqual(len(set(bundles)), 10)
         self.assertEqual(bundles[1:3], ['testMarkedContentConsent.xcresult', 'testMarkedContentConsent-startup-recovery.xcresult'])
 
     def test_second_startup_stall_fails_without_another_reboot(self):

@@ -8,6 +8,7 @@ import Foundation
     var preferredQuality = "auto"
     var effectiveQuality: String { qualities.contains(preferredQuality) ? preferredQuality : "auto" }
     var phase = 0, errorCode = 0
+    var videoAspectRatio = 16.0 / 9.0
     var isPaused = false, isMuted: Bool
     private(set) var starts = 0
     init(channel: String, preview: Bool = false) { Self.creations += 1; isMuted = preview }
@@ -108,6 +109,45 @@ import Foundation
         reowned.bindContentOwner(valid: { true }, close: { closes += 10 })
         reowned.contentGate?.close()
         precondition(closes == 10 && reowned.native!.starts == 0, "Pending Close must use the current theatre owner")
+        let presentation = PlaybackPresentation()
+        let account = StreamsideAccount(username: "fixture", displayName: "Fixture")
+        var channel = FollowedChannel(username: "one", displayName: "One"); channel.isLive = true
+        var second = FollowedChannel(username: "two", displayName: "Two"); second.isLive = true
+        let before = SSNPlayback.creations
+        precondition(presentation.open(channel: channel, account: account, valid: { true }, prepare: { _ in }))
+        let item = presentation.item!, native = item.playback.native!
+        precondition(native.starts == 1 && SSNPlayback.creations == before + 1)
+        item.playback.togglePaused(); item.playback.setMuted(true)
+        native.videoAspectRatio = 4.0 / 3.0; item.playback.update()
+        precondition(abs(presentation.aspectRatio - 4.0 / 3.0) < 0.001)
+        for _ in 0..<3 {
+            precondition(presentation.minimize() && presentation.item?.mode == .docked)
+            precondition(presentation.item?.id == item.id && presentation.item?.playback === item.playback)
+            precondition(presentation.expand() && presentation.item?.mode == .theatre)
+            precondition(native.starts == 1 && native.isPaused && native.isMuted)
+        }
+        precondition(presentation.minimize())
+        precondition(presentation.open(channel: channel, account: account, valid: { true }, prepare: { _ in fatalError("Reopen must not create a player") }))
+        precondition(presentation.item?.id == item.id && native.starts == 1)
+        precondition(presentation.minimize())
+        precondition(presentation.open(channel: second, account: account, valid: { true }, prepare: { _ in }))
+        precondition(native.phase == 0 && SSNPlayback.creations == before + 2 && presentation.item?.id != item.id)
+        let replacement = presentation.item!.playback.native!
+        presentation.validateAccount(NativeServiceState())
+        precondition(presentation.item == nil && replacement.phase == 0)
+        let shared = TheatrePlayback(channel: channel.username, preview: true); shared.start()
+        precondition(presentation.open(channel: channel, account: account, shared: shared, valid: { true }, prepare: { _ in fatalError("Shared Watch must not configure twice") }))
+        precondition(presentation.item?.playback === shared && shared.native?.starts == 1 && !shared.muted)
+        presentation.stop()
+        precondition(presentation.open(channel: channel, account: account, valid: { true }, prepare: { playback in
+            playback.configureContentGate { completion in
+                MarkedContentGate(load: { ["Fixture label"] }, valid: { playback.contentIsValid },
+                    saveWarnings: { _ in }, saveThumbnails: { _ in }, completion: completion)
+            }
+        }))
+        precondition(!presentation.minimize() && presentation.item?.playback.native?.starts == 0)
+        presentation.cancelPendingConsent(); precondition(presentation.item == nil)
         print("INLINE_ADMISSION PASS: deferred media; one label request; discard-on-close; same-facade Watch; thumbnail choice before start; cancelled late result; rebound Close")
+        print("MINI_PLAYER_OWNERSHIP PASS: one facade, mode changes, same-channel reopen, replacement, account loss, shared Watch and pending consent")
     }
 }

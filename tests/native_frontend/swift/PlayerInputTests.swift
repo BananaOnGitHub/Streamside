@@ -385,6 +385,55 @@ final class PlayerInputTests: XCTestCase {
         print("CHAT_CATCH_UP PASS: read position, unread count, catch-up line, live follow, synchronized info layout, tap keyboard dismissal, and stable composer send")
     }
 
+    func testMiniPlayerDock() {
+        continueAfterFailure = false
+        let app = XCUIApplication(); testedApp = app
+        app.launchArguments = ["--mini-player"]; app.launch()
+        let open = app.buttons["dock.fixture.open"]
+        let followed = app.buttons["dock.followed"], search = app.buttons["dock.search"]
+        let minimize = app.buttons["dock.fixture.minimize"], mini = app.buttons["dock.expand"], stop = app.buttons["dock.stop"]
+        let ownership = app.staticTexts["dock.fixture.ownership"].firstMatch
+        XCTAssertTrue(open.waitForExistence(timeout: 5)); XCTAssertTrue(followed.exists)
+        XCTAssertTrue(search.exists); XCTAssertFalse(search.isEnabled)
+        open.tap()
+        XCTAssertTrue(minimize.waitForExistence(timeout: 5)); assertDismissed(search)
+        wait(ownership, label: "Starts: 1; same surface: yes")
+        minimize.tap()
+        XCTAssertTrue(mini.waitForExistence(timeout: 5)); XCTAssertTrue(search.waitForExistence(timeout: 5))
+        let aboveBar = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+            mini.frame.maxY < followed.frame.minY && abs(mini.frame.width / mini.frame.height - 4.0 / 3.0) < 0.08
+        }, object: nil)
+        XCTAssertEqual(XCTWaiter.wait(for: [aboveBar], timeout: 5), .completed)
+        let regular = mini.frame
+        mini.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+        XCTAssertTrue(minimize.waitForExistence(timeout: 5)); assertDismissed(mini)
+        wait(ownership, label: "Starts: 1; same surface: yes")
+        minimize.tap()
+        XCTAssertTrue(mini.waitForExistence(timeout: 5)); XCTAssertTrue(search.waitForExistence(timeout: 5))
+        // The feed is behind a large dock; begin the gesture in uncovered rows.
+        let top = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.43))
+        let upper = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.17))
+        top.press(forDuration: 0.08, thenDragTo: upper)
+        assertDismissed(search)
+        let compactGeometry = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+            mini.exists && followed.exists && followed.frame.maxX < mini.frame.minX &&
+                mini.frame.width < regular.width - 15 && abs(mini.frame.width / mini.frame.height - 4.0 / 3.0) < 0.08
+        }, object: nil)
+        XCTAssertEqual(XCTWaiter.wait(for: [compactGeometry], timeout: 5), .completed)
+        mini.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+        XCTAssertTrue(minimize.waitForExistence(timeout: 5)); assertDismissed(mini)
+        wait(ownership, label: "Starts: 1; same surface: yes")
+        minimize.tap()
+        XCTAssertTrue(mini.waitForExistence(timeout: 5))
+        XCTAssertTrue(search.waitForExistence(timeout: 5))
+        top.press(forDuration: 0.08, thenDragTo: upper)
+        assertDismissed(search)
+        followed.tap(); XCTAssertTrue(search.waitForExistence(timeout: 5))
+        stop.tap(); assertDismissed(mini); XCTAssertTrue(followed.exists)
+        wait(ownership, label: "Stream retired")
+        print("MINI_PLAYER_DOCK PASS: live surface identity, expanded and compact tap targets, aspect ratio, scroll collapse and stop")
+    }
+
     func testMarkedContentConsent() {
         continueAfterFailure = false
         let editor = XCUIApplication(); testedApp = editor

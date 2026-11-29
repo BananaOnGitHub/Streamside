@@ -10,6 +10,7 @@ import UIKit
     var preferredQuality = "auto"
     var effectiveQuality: String { qualities.contains(preferredQuality) ? preferredQuality : "auto" }
     var phase = 0, errorCode = 0
+    var videoAspectRatio = 16.0 / 9.0
     var isPaused = false, isMuted: Bool
     private(set) var startCount = 0
     private(set) var theatre = false

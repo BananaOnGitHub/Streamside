@@ -32,16 +32,16 @@ struct PassivePlayerSurface: UIViewRepresentable {
 }
 
 struct PlayerCanvas<Controls: View>: View {
-    let surface: UIView
+    let surface: UIView?
     let toggleControls: () -> Void
     let controls: () -> Controls
-    init(surface: UIView, toggleControls: @escaping () -> Void, @ViewBuilder controls: @escaping () -> Controls) {
+    init(surface: UIView? = nil, toggleControls: @escaping () -> Void, @ViewBuilder controls: @escaping () -> Controls) {
         self.surface = surface; self.toggleControls = toggleControls; self.controls = controls
     }
     var body: some View {
         GeometryReader { geometry in
             ZStack {
-                PassivePlayerSurface(surface: surface).allowsHitTesting(false)
+                if let surface { PassivePlayerSurface(surface: surface).allowsHitTesting(false) }
                 // Sibling of the controls, not an ancestor gesture attached to
                 // the representable/overlay. Only unoccupied video space taps it.
                 Color.clear.contentShape(Rectangle())

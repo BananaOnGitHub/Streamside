@@ -14,6 +14,7 @@ struct PlayerControls: View {
     let mute: () -> Void
     let interact: () -> Void
     let presentationChanged: (Bool) -> Void
+    var closeTitle = "Close stream"
     var qualities: [String] = []
     var preferredQuality = "auto"
     var effectiveQuality = "auto"
@@ -103,7 +104,7 @@ struct PlayerControls: View {
                     Color.black.opacity(0.06).modifier(motion(.shade, size: geometry.size)).allowsHitTesting(false)
                     VStack(spacing: 0) {
                         HStack(spacing: 2) {
-                            control("Close stream", "chevron.down", id: "close", event: 1, action: close)
+                            control(closeTitle, "chevron.down", id: "close", event: 1, action: close)
                                 .modifier(motion(.topLeading, size: geometry.size))
                             Spacer(minLength: 0)
                             topActions.frame(width: CGFloat(PlayerControlMotion.actionsWidth), height: CGFloat(PlayerControlMotion.controlsHeight))

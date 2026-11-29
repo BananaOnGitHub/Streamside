@@ -35,6 +35,7 @@ final class TheatrePlayback: ObservableObject {
     @Published private(set) var phase = 0
     @Published private(set) var error = 0
     @Published private(set) var paused = false
+    @Published private(set) var aspectRatio = 16.0 / 9.0
     @Published private(set) var muted = false
     init(channel: String, preview: Bool = false, localTest: LocalTestStream? = nil, qualityDefaults: UserDefaults = .standard) {
         self.localTest = localTest; channelName = channel
@@ -89,6 +90,8 @@ final class TheatrePlayback: ObservableObject {
         if qualities != native.qualities { qualities = native.qualities }
         if preferredQuality != native.preferredQuality { preferredQuality = native.preferredQuality }
         if effectiveQuality != native.effectiveQuality { effectiveQuality = native.effectiveQuality }
+        let ratio = native.videoAspectRatio
+        if ratio.isFinite, (0.25...4).contains(ratio), abs(ratio - aspectRatio) > 0.001 { aspectRatio = ratio }
         if paused != native.isPaused { paused = native.isPaused }
         if muted != native.isMuted { muted = native.isMuted }
         if phase != native.phase { phase = native.phase }

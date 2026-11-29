@@ -462,6 +462,27 @@ import Foundation
         precondition(!detent.step(increasing: true))
         for value in (0...5).reversed() { precondition(detent.step(increasing: false) && detent.index == value) }
         precondition(!detent.step(increasing: false))
+        for size in [CGSize(width: 320, height: 590), CGSize(width: 402, height: 780), CGSize(width: 820, height: 1000)] {
+            for ratio in [4.0 / 3.0, 16.0 / 9.0, 9.0 / 16.0] {
+                let bounds = CGRect(origin: .zero, size: size)
+                let full = PlaybackDockLayout(size: size, aspectRatio: ratio, docked: true, compact: false)
+                let mini = PlaybackDockLayout(size: size, aspectRatio: ratio, docked: true, compact: true)
+                precondition(bounds.contains(full.video) && bounds.contains(mini.video))
+                precondition(abs(Double(full.video.width / full.video.height) - ratio) < 0.001)
+                precondition(abs(Double(mini.video.width / mini.video.height) - ratio) < 0.001)
+                precondition(full.panel.maxY < full.tabs.minY && mini.tabs.maxX < mini.panel.minX)
+                precondition(mini.video.width <= full.video.width && mini.reservedHeight < full.reservedHeight)
+                precondition(full.theatre.minY == 0 && full.theatre.width == size.width)
+            }
+        }
+        var dockScroll = PlaybackDockScroll()
+        precondition(!dockScroll.update(from: 0, to: 8) && !dockScroll.compact)
+        precondition(dockScroll.update(from: 8, to: 40) && dockScroll.compact)
+        precondition(!dockScroll.update(from: 40, to: 36) && dockScroll.compact)
+        precondition(dockScroll.update(from: 36, to: 8) && !dockScroll.compact)
+        precondition(dockScroll.update(from: 8, to: 44) && dockScroll.compact)
+        dockScroll.expand(); precondition(!dockScroll.compact)
+        print("PASS: mini-player dock geometry, video aspect ratios and scroll hysteresis")
         print("PASS: session boundaries, feed grouping/fields, five-second refresh gate, elapsed time and image URL policy")
     }
 }

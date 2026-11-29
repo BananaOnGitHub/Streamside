@@ -511,7 +511,9 @@ private struct ChatReadingFixture: View {
         UserDefaults.standard.set(!ProcessInfo.processInfo.arguments.contains("--plain"), forKey: PlayerPreferences.glassButtonsKey)
         UserDefaults.standard.set(PlayerControlAnimation.vertical.rawValue, forKey: PlayerPreferences.animationKey)
         let window = UIWindow(frame: UIScreen.main.bounds)
-        if ProcessInfo.processInfo.arguments.contains("--chat-reading") {
+        if ProcessInfo.processInfo.arguments.contains("--mini-player") {
+            window.rootViewController = UIHostingController(rootView: MiniPlayerFixture())
+        } else if ProcessInfo.processInfo.arguments.contains("--chat-reading") {
             window.rootViewController = UIHostingController(rootView: ChatReadingFixture())
         } else if ProcessInfo.processInfo.arguments.contains("--profile") {
             window.rootViewController = UIHostingController(rootView: ProfileFixture())

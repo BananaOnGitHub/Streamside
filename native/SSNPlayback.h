@@ -14,6 +14,8 @@ NS_ASSUME_NONNULL_BEGIN
  * 6 ended, 7 failed, 8 user-paused. errorCode is a bounded owned category, never donor text. */
 @property(nonatomic,readonly) NSInteger phase;
 @property(nonatomic,readonly) NSInteger errorCode;
+/* Zero until the SDK reports valid video dimensions. */
+@property(nonatomic,readonly) double videoAspectRatio;
 /* Local player controls only; never change the shared system volume. Intent
  * survives start and inactive teardown/recreation. Set muted before start for
  * previews: it is applied before the player loads or plays any media. Pause is

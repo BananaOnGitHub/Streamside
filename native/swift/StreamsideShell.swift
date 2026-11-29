@@ -4,12 +4,36 @@ import Combine
 
 struct StreamsideShell: View {
     @ObservedObject var services: NativeServices
+    @ObservedObject var presentation: PlaybackPresentation
     @State private var settings = false
     @State private var diagnostics = false
+    @StateObject private var dockScroll = DockScrollController()
 
     var body: some View {
-        NavigationStack {
-            List {
+        PlaybackDockScene(mode: presentation.item?.mode, aspectRatio: presentation.aspectRatio,
+                          showBar: services.state.session == .authenticated,
+                          compact: dockScroll.compact, showTabs: { dockScroll.expand() },
+                          expand: { _ = presentation.expand() }, stop: { presentation.stop() }) { reserved in
+            NavigationStack { followList(reserved: reserved) }
+        } video: {
+            if let item = presentation.item { PlaybackMedia(playback: item.playback).id(item.id) }
+        } theatre: {
+            if let item = presentation.item {
+                TheatreContent(channel: item.channel, services: services, playback: item.playback,
+                               minimize: { _ = presentation.minimize() }, stop: { presentation.stop(id: item.id) })
+                    .id(item.id)
+            }
+        }
+        .onChange(of: presentation.item?.mode) { _ in dockScroll.expand() }
+        .onChange(of: services.state.session) { _ in presentation.validateAccount(services.state) }
+        .onChange(of: services.state.account) { _ in presentation.validateAccount(services.state) }
+        .onReceive(NotificationCenter.default.publisher(for: UIApplication.willResignActiveNotification)) { _ in
+            presentation.cancelPendingConsent()
+        }
+    }
+
+    private func followList(reserved: CGFloat) -> some View {
+        List {
                 if services.state.session == .authenticated {
                     if let local = services.localTestChannel {
                         Section("Local test stream") {
@@ -62,6 +86,8 @@ struct StreamsideShell: View {
                 }
             }
             .listStyle(.plain)
+            .modifier(DockScrollObserver(enabled: presentation.item?.mode == .docked, state: dockScroll))
+            .safeAreaInset(edge: .bottom, spacing: 0) { Color.clear.frame(height: reserved).allowsHitTesting(false) })
             .navigationTitle("Followed Streams")
             .navigationBarTitleDisplayMode(.inline)
             .refreshable { await services.refresh() }
@@ -79,7 +105,6 @@ struct StreamsideShell: View {
             .onChange(of: services.state.session) { session in
                 if session == .signedOut { settings = false }
             }
-        }
     }
 }
 

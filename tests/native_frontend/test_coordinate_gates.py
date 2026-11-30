@@ -72,7 +72,7 @@ class CoordinateGates(unittest.TestCase):
         bundles = [args[args.index('-resultBundlePath') + 1] for args, _ in tests]
         self.assertEqual(len(set(bundles)), 9)
         self.assertEqual([opts['timeout'] for _, opts in tests], [300, 300, 300, 300, 600, 300, 300, 300, 300])
-        self.assertTrue(all(opts['finalization'] == (SELECTED_SUITE_FINISHED, 120) for _, opts in tests))
+        self.assertTrue(all(opts['finalization'] == (SELECTED_SUITE_FINISHED, 240) for _, opts in tests))
         for name, (_, opts) in zip(self.names, tests):
             pattern, seconds = opts['startup']
             self.assertEqual(seconds, 150)

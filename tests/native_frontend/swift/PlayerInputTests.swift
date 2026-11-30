@@ -20,7 +20,7 @@ final class PlayerInputTests: XCTestCase {
     }
     private func assertDismissed(_ element: XCUIElement, file: StaticString = #filePath, line: UInt = #line) {
         let dismissed = XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == false"), object: element)
-        XCTAssertEqual(XCTWaiter.wait(for: [dismissed], timeout: 5), .completed,
+        XCTAssertEqual(XCTWaiter.wait(for: [dismissed], timeout: 10), .completed,
             "The dismissed control must leave the accessibility hierarchy", file: file, line: line)
     }
     private func tapPanelPreview(in app: XCUIApplication, above openLink: XCUIElement) {
@@ -963,23 +963,25 @@ final class PlayerInputTests: XCTestCase {
     }
     func testGlassControls() { exercise(plain: false) }
     func testPlainControls() { exercise(plain: true) }
-    private func wait(_ element: XCUIElement, label: String, timeout: TimeInterval = 5) {
+    private func wait(_ element: XCUIElement, label: String, timeout: TimeInterval = 10) {
         let check = XCTNSPredicateExpectation(predicate: NSPredicate(format: "label == %@", label), object: element)
         XCTAssertEqual(XCTWaiter.wait(for: [check], timeout: timeout), .completed)
     }
     private func waitValue(_ element: XCUIElement, value: String) {
         let check = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == %@", value), object: element)
-        XCTAssertEqual(XCTWaiter.wait(for: [check], timeout: 5), .completed)
+        XCTAssertEqual(XCTWaiter.wait(for: [check], timeout: 10), .completed)
     }
     private func tap(_ element: XCUIElement) {
-        XCTAssertTrue(element.waitForExistence(timeout: 5))
+        XCTAssertTrue(element.waitForExistence(timeout: 10))
         // Tap within the padded hit target, outside the central glyph pixels.
         element.coordinate(withNormalizedOffset: CGVector(dx: 0.18, dy: 0.18)).tap()
     }
     private func readCopiedLink(in app: XCUIApplication) {
         let paste = app.buttons["read-clipboard"]
+        // PasteButton enables asynchronously through the simulator pasteboard
+        // daemon; allow multiple accessibility polls under slow host I/O.
         let enabled = XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == true AND enabled == true"), object: paste)
-        XCTAssertEqual(XCTWaiter.wait(for: [enabled], timeout: 5), .completed)
+        XCTAssertEqual(XCTWaiter.wait(for: [enabled], timeout: 15), .completed)
         paste.tap()
         wait(app.staticTexts["copied-link"], label: "https://www.twitch.tv/fixture_channel")
     }

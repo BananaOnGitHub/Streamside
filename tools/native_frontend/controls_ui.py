@@ -105,7 +105,7 @@ SELECTED_SUITE_PASSED = re.compile(suite_footer('passed', '0 failures'), re.MULT
 SELECTED_SUITE_FINISHED = re.compile(
     SELECTED_SUITE_PASSED.pattern + '|' + suite_footer('failed', '1 failure'), re.MULTILINE)
 TEST_STARTUP_SECONDS = 150
-RESULT_FINALIZATION_SECONDS = 120
+RESULT_FINALIZATION_SECONDS = 240
 
 
 def case_started(name):

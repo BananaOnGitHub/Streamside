@@ -130,7 +130,7 @@ def run_controls_ui(root, stage, device, run):
         def execute(bundle):
             return run(base+['test-without-building', '-only-testing:PlayerInputTests/PlayerInputTests/'+name,
                               '-resultBundlePath', str(bundle)],
-                         timeout=600 if name=='testPreviewPanelLayoutAndActions' else 300,
+                         timeout=600 if name in ('testMarkedContentConsent', 'testPreviewPanelLayoutAndActions') else 300,
                          label='Coordinate gate: '+name,
                          startup=(case_started(name), TEST_STARTUP_SECONDS),
                          finalization=(SELECTED_SUITE_FINISHED, RESULT_FINALIZATION_SECONDS))

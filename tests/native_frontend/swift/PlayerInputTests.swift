@@ -500,7 +500,13 @@ final class PlayerInputTests: XCTestCase {
         XCTAssertTrue(closeProfile.waitForExistence(timeout: 5))
         let concurrent = app.staticTexts["Primary playing; secondary muted"]
         XCTAssertTrue(concurrent.waitForExistence(timeout: 5))
-        XCTAssertTrue(mini.isHittable && followed.isHittable && stop.isHittable)
+        // The profile can become accessible before its UIKit push and the
+        // dock's arrival animations finish. Require each real target to become
+        // hittable, with an individual diagnostic if any remains obstructed.
+        for (control, name) in [(mini, "MiniPlayer"), (followed, "Followed tab"), (stop, "Stop stream")] {
+            let reachable = XCTNSPredicateExpectation(predicate: NSPredicate(format: "hittable == true"), object: control)
+            XCTAssertEqual(XCTWaiter.wait(for: [reachable], timeout: 8), .completed, "\(name) must be reachable over the profile")
+        }
         XCTAssertEqual(mini.frame.width, regular.width, accuracy: 2)
         app.buttons["Remember profile state"].tap()
         let retainedProfile = app.buttons["Profile state retained"]

@@ -15,10 +15,10 @@ class CoordinateGates(unittest.TestCase):
     names = ['testChatCatchUp', 'testMarkedContentConsent', 'testGlassControls', 'testPlainControls',
              'testPreviewPanelLayoutAndActions', 'testThumbnailHoldAndTap', 'testChannelProfile', 'testProfilePreviews', 'testMiniPlayerDock']
     markers = {
-        'testMiniPlayerDock': ['MINI_PLAYER_DOCK'],
+        'testMiniPlayerDock': ['MINI_PLAYER_DOCK', 'PROFILE_RETAINED_PLAYBACK'],
         'testChannelProfile': ['CHANNEL_PROFILE_UI'],
         'testProfilePreviews': ['PROFILE_PREVIEWS'],
-        'testChatCatchUp': ['CHAT_CATCH_UP', 'CHAT_RICH_TEXT'],
+        'testChatCatchUp': ['CHAT_CATCH_UP', 'CHAT_RICH_TEXT', 'FIRST_CHATTER_HIGHLIGHT'],
         'testMarkedContentConsent': ['MARKED_CONTENT_UI', 'MARKED_PENDING_WATCH', 'LOCAL_TEST_EDITOR'],
         'testGlassControls': ['PLAYER_MOTION_CHECKS', 'PLAYER_OPACITY_PIXELS', 'PLAYER_RESOLUTION', 'PLAYER_CLIPBOARD'],
         'testPlainControls': ['PLAYER_MOTION_CHECKS', 'PLAYER_OPACITY_PIXELS', 'PLAYER_RESOLUTION', 'PLAYER_CLIPBOARD'],

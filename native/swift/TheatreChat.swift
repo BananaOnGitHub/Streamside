@@ -74,6 +74,27 @@ struct TheatreChat: View {
     }
 }
 
+// The IRC first-message flag changes only the row's surround; all existing
+// author colors, artwork, text, avatars and moderation behavior remain intact.
+private struct FirstChatterHighlight: ViewModifier {
+    let active: Bool
+    @Environment(\.colorSchemeContrast) private var contrast
+
+    @ViewBuilder func body(content: Content) -> some View {
+        if active {
+            let shape = RoundedRectangle(cornerRadius: 8, style: .continuous)
+            content
+                .padding(.horizontal, 6).padding(.vertical, 4)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(Color.purple.opacity(0.13), in: shape)
+                .overlay { shape.strokeBorder(Color.purple.opacity(contrast == .increased ? 0.9 : 0.55), lineWidth: contrast == .increased ? 2 : 1).allowsHitTesting(false) }
+                .accessibilityElement(children: .contain)
+                .accessibilityLabel("First-time chatter")
+                .accessibilityIdentifier("chat.first-time-chatter")
+        } else { content }
+    }
+}
+
 struct StreamChatTranscript: View {
     @Binding var timeline: TwitchChatTimeline
     let statusText: String
@@ -202,6 +223,7 @@ struct StreamChatTranscript: View {
                 VStack(alignment: .leading, spacing: 5) {
                     if message.id == timeline.firstNewMessageID { unreadMarker }
                     row(message)
+                        .modifier(FirstChatterHighlight(active: message.isFirstMessage))
                 }
                 .id(message.id)
             }

@@ -1,6 +1,10 @@
 import Combine
 import Foundation
 
+// Whether a retained profile may own an inline preview. A matching dock
+// needs only an affordance to expand its existing video.
+enum ProfilePlaybackDisposition: Equatable { case covered, alreadyPlaying, preview }
+
 // One root-owned audible player. The screen is presentation only: mode changes
 // never call start/stop, alter mute intent, or replace the playback facade.
 @MainActor final class PlaybackPresentation: ObservableObject {
@@ -24,6 +28,12 @@ import Foundation
         return item.playback
     }
 
+    func profileDisposition(for channel: FollowedChannel) -> ProfilePlaybackDisposition {
+        guard canBrowse else { return .covered }
+        if let item, item.mode == .docked, item.channel.id == channel.id { return .alreadyPlaying }
+        return .preview
+    }
+
     func open(channel: FollowedChannel, account: StreamsideAccount?, shared: TheatrePlayback? = nil,
               valid: @escaping () -> Bool, prepare: (TheatrePlayback) -> Void) -> Bool {
         guard canBrowse, valid(), channel.isLive, channel.playbackAllowed else { return false }
@@ -32,7 +42,12 @@ import Foundation
             if let shared, shared !== item.playback { shared.stop() }
             return true
         }
-        stop()
+        // Replace the prior dock in one presentation update rather than
+        // publishing an intermediate idle screen. Retire its audio before
+        // promoting the muted secondary, retaining the stage's spring path.
+        retirement?.cancel(); retirement = nil
+        ratioObservation = nil
+        item?.playback.stop()
         let playback = shared ?? TheatrePlayback(channel: channel.username, localTest: channel.localTest)
         let id = UUID()
         self.valid = valid
@@ -41,6 +56,7 @@ import Foundation
         }, close: { [weak self] in self?.stop(id: id) })
         if shared == nil { prepare(playback) }
         item = Item(id: id, channel: channel, account: account, playback: playback, mode: .theatre)
+        dockClosing = false
         aspectRatio = playback.aspectRatio
         ratioObservation = playback.$aspectRatio.removeDuplicates().sink { [weak self] in self?.aspectRatio = $0 }
         changed(.theatre)

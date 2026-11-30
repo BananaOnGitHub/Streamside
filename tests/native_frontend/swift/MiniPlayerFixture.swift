@@ -9,6 +9,9 @@ import UIKit
     @StateObject private var clearance = DockBrowsingClearance()
     @State private var navigation: ProfileNavigationController?
     @State private var parentID: ObjectIdentifier?
+    @State private var observedItemID: UUID?
+    @State private var profilePreviewSuspended = false
+    @State private var profileWatchTransferred = false
     @State private var sameSurface = true
     @State private var retired = false
     @State private var closingBeforeRetirement = false
@@ -24,19 +27,15 @@ import UIKit
         row.isLive = true; return row
     }
     private var ownership: String {
-        guard let playback = presentation.item?.playback, let native = playback.native else { return retired ? "Stream retired" : "Idle" }
-        return "Starts: \(native.startCount); same surface: \(sameSurface && surfaceAttached ? "yes" : "no")"
+        guard let item = presentation.item, let native = item.playback.native else { return retired ? "Stream retired" : "Idle" }
+        return "Starts: \(native.startCount); same surface: \(observedItemID == item.id && sameSurface && surfaceAttached ? "yes" : "no")"
     }
     var body: some View {
         let itemID = presentation.item?.id
         GeometryReader { viewport in
             PlaybackDockScene(mode: presentation.item?.mode, aspectRatio: presentation.aspectRatio, showBar: true,
                               compact: scroll.compact, closing: presentation.dockClosing, showTabs: { if !presentation.dockClosing { scroll.expand() } },
-                              expand: {
-                                  if let navigation, navigation.profile != nil {
-                                      _ = navigation.closeProfile { _ = presentation.expand() }
-                                  } else { _ = presentation.expand() }
-                              }, stop: { _ = presentation.requestDockStop() },
+                              expand: { _ = presentation.expand() }, stop: { _ = presentation.requestDockStop() },
                               finishStop: { if let itemID { finishStop(id: itemID) } }) { reserved in
                 if let navigation {
                     DockBrowsingNavigation(controller: navigation, clearance: clearance, reserved: reserved)
@@ -47,6 +46,10 @@ import UIKit
                     PassivePlayerSurface(surface: native.view)
                         .id(item.id)
                         .task {
+                            if observedItemID != item.id {
+                                observedItemID = item.id
+                                parentID = nil; sameSurface = true; surfaceAttached = false
+                            }
                             // Verify the *actual* UIView remains in the same container,
                             // not just that a model identifier stays constant.
                             while !Task.isCancelled {
@@ -91,6 +94,8 @@ import UIKit
                     }
                     .animation(.easeInOut(duration: 0.28), value: composerFocused)
                     Text(ownership).accessibilityIdentifier("dock.fixture.ownership")
+                    if profilePreviewSuspended { Text("Profile preview suspended") }
+                    if profileWatchTransferred { Text("Profile Watch transferred same player") }
                     Spacer()
                     TextField("Fixture composer", text: $draft).textFieldStyle(.roundedBorder)
                         .focused($composerFocused).accessibilityIdentifier("dock.fixture.composer").padding(8)
@@ -115,17 +120,31 @@ import UIKit
     private func installNavigation() {
         guard navigation == nil else { return }
         let feed = UIHostingController(rootView: DockFixtureFeed(presentation: presentation, clearance: clearance, scroll: scroll,
-            sameSurface: $sameSurface, surfaceAttached: $surfaceAttached, retired: $retired,
+            sameSurface: $sameSurface, surfaceAttached: $surfaceAttached, observedItemID: $observedItemID, retired: $retired,
             sampledViewport: $sampledViewport, viewportUnchanged: $viewportUnchanged,
             open: open, openProfile: openProfile, preview: preview, observeViewport: observeViewport))
-        navigation = ProfileNavigationController(root: feed)
+        let browser = ProfileNavigationController(root: feed)
+        presentation.changed = { [weak browser] mode in browser?.setTheatrePresented(mode == .theatre) }
+        navigation = browser
     }
     private func openProfile() {
         guard let navigation else { return }
-        let profile = UIHostingController(rootView: DockFixtureProfile(presentation: presentation, close: { [weak navigation] in
-            navigation?.closeProfile()
-        }))
-        _ = navigation.openProfile(profile)
+        var profileChannel = FollowedChannel(username: "fixture_profile", displayName: "Fixture profile")
+        profileChannel.isLive = true
+        let profile = UIHostingController(rootView: DockFixtureProfile(presentation: presentation, channel: profileChannel,
+            previewSuspended: $profilePreviewSuspended, close: { [weak navigation] in navigation?.closeProfile() }, watch: { [weak navigation] player in
+                guard navigation?.profileIsSettled == true else { return false }
+                let old = presentation.item?.playback
+                let detached = player?.native?.view.superview == nil
+                let accepted = presentation.open(channel: profileChannel, account: account, shared: player,
+                                                 valid: { true }, prepare: { _ in })
+                if accepted, let player, old !== player {
+                    profileWatchTransferred = detached && old?.phase == 0 && presentation.item?.playback === player &&
+                        player.phase == 3 && player.native?.startCount == 1 && !player.muted
+                }
+                return accepted
+            }))
+        _ = navigation.openProfile(profile, identity: profileChannel.id)
     }
     private func preview(_ source: UIView) -> ContextPreviewSession? {
         guard let primary = presentation.previewPrimary, let sourceWindow = source.window else { return nil }
@@ -175,6 +194,7 @@ import UIKit
     let scroll: DockScrollController
     @Binding var sameSurface: Bool
     @Binding var surfaceAttached: Bool
+    @Binding var observedItemID: UUID?
     @Binding var retired: Bool
     @Binding var sampledViewport: CGSize?
     @Binding var viewportUnchanged: Bool
@@ -183,8 +203,8 @@ import UIKit
     let preview: (UIView) -> ContextPreviewSession?
     let observeViewport: (CGSize) -> Void
     private var ownership: String {
-        guard let native = presentation.item?.playback.native else { return retired ? "Stream retired" : "Idle" }
-        return "Starts: \(native.startCount); same surface: \(sameSurface && surfaceAttached ? "yes" : "no")"
+        guard let item = presentation.item, let native = item.playback.native else { return retired ? "Stream retired" : "Idle" }
+        return "Starts: \(native.startCount); same surface: \(observedItemID == item.id && sameSurface && surfaceAttached ? "yes" : "no")"
     }
     var body: some View {
         NavigationStack {
@@ -214,26 +234,58 @@ import UIKit
 
 @MainActor private struct DockFixtureProfile: View {
     @ObservedObject var presentation: PlaybackPresentation
-    @StateObject private var secondary = TheatrePlayback(channel: "fixture_profile", preview: true)
+    let channel: FollowedChannel
+    @Binding var previewSuspended: Bool
     let close: () -> Void
+    let watch: (TheatrePlayback?) -> Bool
+    @StateObject private var media = ProfilePreviewLifetime()
+    @State private var remembered = false
+    @State private var allocations = 0
+    private var disposition: ProfilePlaybackDisposition { presentation.profileDisposition(for: channel) }
+
     var body: some View {
         VStack(spacing: 14) {
             Button("Close dock fixture profile", action: close)
-            if let primary = presentation.previewPrimary {
-                DockFixtureOverlap(primary: primary, secondary: secondary)
-            }
-            if let native = secondary.native {
-                PassivePlayerSurface(surface: native.view).frame(width: 170, height: 96)
+            Button(remembered ? "Profile state retained" : "Remember profile state") { remembered = true }
+            Text("Profile preview starts: \(allocations)")
+            if disposition == .alreadyPlaying {
+                ProfilePlayingNotice { _ = watch(nil) }
+            } else if disposition == .preview, let secondary = media.playback {
+                if let primary = presentation.previewPrimary { DockFixtureOverlap(primary: primary, secondary: secondary) }
+                if let native = secondary.native {
+                    Button {
+                        if !media.watch(detach: { $0.native?.view.removeFromSuperview() }, action: { watch($0) }) { reconcile() }
+                    } label: {
+                        PassivePlayerSurface(surface: native.view).frame(width: 170, height: 96).contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("Watch profile fixture video")
+                }
             }
             Spacer()
         }
         .padding()
-        .onAppear {
-            secondary.native?.view.backgroundColor = .systemPurple
-            secondary.updatePreviewBudget(primary: presentation.previewPrimary)
-            secondary.start()
+        .onAppear { reconcile() }
+        .onDisappear { media.suspend() }
+        .onChange(of: disposition) { _ in reconcile() }
+    }
+
+    private func reconcile() {
+        if disposition == .preview {
+            media.start(allowed: true) {
+                allocations += 1
+                let secondary = TheatrePlayback(channel: channel.username, preview: true)
+                secondary.native?.view.backgroundColor = .systemPurple
+                secondary.native?.videoAspectRatio = 4.0 / 3.0
+                secondary.updatePreviewBudget(primary: presentation.previewPrimary)
+                return secondary
+            }
+            media.playback?.update()
+        } else {
+            let old = media.playback
+            media.suspend()
+            if disposition == .covered, let old { previewSuspended = old.phase == 0 && media.playback == nil }
         }
-        .onDisappear { secondary.stop() }
     }
 }
 

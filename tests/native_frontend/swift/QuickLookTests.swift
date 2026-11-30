@@ -20,6 +20,20 @@ import UIKit
         return true
     }
     func exercise() {
+        // Same UIKit subclass as both production action rows. Inspect the
+        // actual background and hit-box, not a parallel pressed-state model.
+        let action = PreviewActionButton(type: .system)
+        var config = UIButton.Configuration.plain()
+        config.title = "Fixture action"; action.configuration = config
+        action.frame = CGRect(x: 24, y: 40, width: 260, height: 52)
+        window?.rootViewController?.view.addSubview(action)
+        let bounds = action.bounds
+        action.isHighlighted = true
+        check((action.backgroundColor?.cgColor.alpha ?? 0) >= 0.15 && action.bounds == bounds &&
+              action.point(inside: CGPoint(x: bounds.maxX - 2, y: bounds.midY), with: nil), "Action highlights entire original touch region")
+        action.isHighlighted = false
+        check((action.backgroundColor?.cgColor.alpha ?? 1) < 0.01 && action.bounds == bounds, "Action release restores neutral fill")
+        action.removeFromSuperview()
         let tags = ["English", "TogetherForGood", "Cat", String(repeating: "Unicode 👨‍👩‍👧‍👦 ", count: 12), "LastTag"]
         let all = UIHostingController(rootView: AllStreamTags(tags: tags))
         let short = UIHostingController(rootView: AllStreamTags(tags: ["English"]))
@@ -298,7 +312,7 @@ import UIKit
     }
     func finishReceipt() {
         let receipt: [String: Any] = ["passed": failures.isEmpty, "failures": failures, "source_target": true, "hold_cancellation": true, "unblocked_return": true,
-            "dismiss_before_handoff": true, "single_handoff": true, "teardown": true, "all_tags_wrap": true, "lifecycle_cancellation": true, "consent_before_preview": true]
+            "dismiss_before_handoff": true, "single_handoff": true, "teardown": true, "all_tags_wrap": true, "lifecycle_cancellation": true, "consent_before_preview": true, "action_press_feedback": true]
         let path = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0].appendingPathComponent("quicklook-test.json")
         try! JSONSerialization.data(withJSONObject: receipt).write(to: path)
         print("QUICKLOOK_CHECKS: \(failures.isEmpty ? "PASS" : failures.joined(separator: "; "))")

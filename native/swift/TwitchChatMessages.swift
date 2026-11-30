@@ -9,6 +9,7 @@ struct TwitchChatMessage: Identifiable, Equatable, Sendable {
     var userID: UInt32? = nil
     var emotes: [ChatEmoteSpan] = []
     var bits: Int = 0
+    var isFirstMessage = false
 
     var author: String {
         if displayName.isEmpty { return login }
@@ -92,7 +93,8 @@ enum TwitchChatMessages {
             return .message(TwitchChatMessage(id: id, login: login, displayName: displayName(tags["display-name"] ?? ""),
                                               color: color(tags["color"]), body: String(text), userID: userID,
                                               emotes: ChatRichText.spans(tags["emotes"], body: String(text)),
-                                              bits: tags["bits"].flatMap { Int($0) }.flatMap { (1...100_000_000).contains($0) ? $0 : nil } ?? 0))
+                                              bits: tags["bits"].flatMap { Int($0) }.flatMap { (1...100_000_000).contains($0) ? $0 : nil } ?? 0,
+                                              isFirstMessage: tags["first-msg"] == "1"))
         case "CLEARMSG":
             guard inRoom, let id = identifier(tags["target-msg-id"]) else { return nil }
             return .removeMessage(id)

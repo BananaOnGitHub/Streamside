@@ -142,3 +142,37 @@ final class TheatrePlayback: ObservableObject {
         }
     }
 }
+
+
+// The retained profile borrows at most one muted facade. Taking it for Watch
+// relinquishes inline ownership *before* the stage adopts it; later profile
+// disappearance/reconciliation cannot stop the newly promoted owner.
+@MainActor final class ProfilePreviewLifetime: ObservableObject {
+    @Published private(set) var playback: TheatrePlayback?
+    private var transferring = false
+
+    func start(allowed: Bool, make: () -> TheatrePlayback) {
+        guard allowed, playback == nil, !transferring else { return }
+        let player = make()
+        playback = player
+        player.startIfNeeded()
+    }
+
+    func suspend() {
+        guard !transferring, let player = playback else { return }
+        playback = nil
+        player.stop()
+    }
+
+    @discardableResult func watch(detach: (TheatrePlayback) -> Void,
+                                  action: (TheatrePlayback) -> Bool) -> Bool {
+        guard !transferring, let player = playback else { return false }
+        transferring = true
+        playback = nil
+        detach(player)
+        let accepted = action(player)
+        if !accepted { player.stop() }
+        transferring = false
+        return accepted
+    }
+}

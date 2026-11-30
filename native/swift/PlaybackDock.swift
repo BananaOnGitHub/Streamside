@@ -239,6 +239,26 @@ struct TheatreVideoSlot<Content: View>: View {
     }
 }
 
+// A matching dock is the only player for this channel. Let the user expand
+// that facade rather than allocate, decode or request a second live preview.
+struct ProfilePlayingNotice: View {
+    let watch: () -> Void
+    var body: some View {
+        VStack(spacing: 10) {
+            Label("This stream is playing", systemImage: "play.rectangle.fill")
+                .font(.subheadline.weight(.medium))
+                .foregroundStyle(.secondary)
+                .accessibilityIdentifier("profile.already-playing")
+            Button(action: watch) { Label("Watch stream", systemImage: "play.fill") }
+                .buttonStyle(.bordered)
+                .accessibilityIdentifier("profile.watch")
+        }
+        .padding(20)
+        .frame(maxWidth: .infinity)
+        .background(Color(uiColor: .secondarySystemBackground), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+    }
+}
+
 // A single, stable UIKit navigation container hosted beneath the dock.
 // Clearance updates are published asynchronously to the separate SwiftUI roots
 // (feed and profile) rather than replacing their controllers or navigation state.

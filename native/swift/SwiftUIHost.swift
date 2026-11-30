@@ -53,7 +53,10 @@ public final class SSNSwiftUIHost: NSObject {
             browsingNavigation = navigation; browsingClearance = clearance; dockScroll = scroll
             let controller = NativeWindowController(rootView: StreamsideShell(services: services, presentation: presentation,
                 dockScroll: scroll, clearance: clearance, navigation: navigation))
-            presentation.changed = { [weak controller] mode in controller?.setTheatrePresented(mode == .theatre) }
+            presentation.changed = { [weak controller, weak navigation] mode in
+                controller?.setTheatrePresented(mode == .theatre)
+                navigation?.setTheatrePresented(mode == .theatre)
+            }
             nativeController = controller
             if !SSNInstallWindowOwnership(window, controller) {
                 // Keep diagnostics accessible; never claim guarded ownership.
@@ -108,13 +111,15 @@ public final class SSNSwiftUIHost: NSObject {
         }, profile: { beginProfile(channel) })
     }
 
-    static func beginPlayback(_ channel: FollowedChannel, sharedPlayback: TheatrePlayback? = nil) -> Bool {
+    static func beginPlayback(_ channel: FollowedChannel, sharedPlayback: TheatrePlayback? = nil, fromProfile: Bool = false) -> Bool {
         guard channel.localTest == nil || Self.services?.localTestsAvailable == true,
               SSNNavigationPermitted(), rootOwner() == 1,
               channel.isLive, channel.playbackAllowed,
               let services, services.state.session == .authenticated,
               browsingUnobstructed,
-              playbackPresentation?.canBrowse == true, profileController == nil, previewID == nil else { return false }
+              playbackPresentation?.canBrowse == true, previewID == nil,
+              (fromProfile ? browsingNavigation?.profileIsSettled == true && browsingNavigation?.profileIdentity == channel.id
+                           : profileController == nil) else { return false }
         guard let presentation = playbackPresentation else { return false }
         let account = services.state.account
         return presentation.open(channel: channel, account: account, shared: sharedPlayback, valid: {
@@ -134,31 +139,31 @@ public final class SSNSwiftUIHost: NSObject {
             presentation: presentation, clearance: clearance, dockScroll: scroll, close: { [weak root] in
             root?.closeProfile()
         }, watch: { [weak root] playback in
-            guard let root, SSNNavigationPermitted(), rootOwner() == 1,
+            guard let root, root.profileIsSettled, SSNNavigationPermitted(), rootOwner() == 1,
                   services.state.session == .authenticated, services.state.account == account else { return false }
-            return root.closeProfile {
-                if !beginPlayback(channel, sharedPlayback: playback) { playback.stop() }
-            }
+            return beginPlayback(channel, sharedPlayback: playback, fromProfile: true)
         })
         guard root.transitionCoordinator == nil else { return false }
-        return root.openProfile(controller)
+        return root.openProfile(controller, identity: channel.id)
     }
     static func profileFromTheatre(_ channel: FollowedChannel) {
         guard playbackPresentation?.minimize() == true else { return }
-        _ = beginProfile(channel)
+        if let navigation = browsingNavigation, navigation.profile != nil {
+            // Return to the same mounted profile. Only an explicit request to
+            // view a different channel replaces that profile.
+            if navigation.profileIdentity != channel.id {
+                _ = navigation.closeProfile { _ = beginProfile(channel) }
+            }
+        } else { _ = beginProfile(channel) }
     }
 
     static func expandDock() {
         guard browsingUnobstructed, previewID == nil, let presentation = playbackPresentation,
               let item = presentation.item, item.mode == .docked, !presentation.dockClosing else { return }
-        let expand = {
-            if presentation.item?.id == item.id { _ = presentation.expand() }
-        }
-        // Retire any inline profile preview before opening the theatre. The
-        // audible dock itself stays owned and playing through the native pop.
-        if let navigation = browsingNavigation, navigation.profile != nil {
-            _ = navigation.closeProfile(completion: expand)
-        } else { expand() }
+        if let navigation = browsingNavigation, navigation.profile != nil, !navigation.profileIsSettled { return }
+        // The stage expands over the still-mounted profile. Profile media
+        // observes the covered disposition and suspends its muted secondary.
+        _ = presentation.expand()
     }
 
     static func showFollowed() {

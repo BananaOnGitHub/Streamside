@@ -127,8 +127,8 @@ import CoreGraphics
         let input = [
             ":tmi.twitch.tv 001 guest :Welcome",
             ":tmi.twitch.tv ROOMSTATE #fixture",
-            "@id=one;user-id=123;color=#AB09cd;display-name=艺术家 :artist_user!user@host PRIVMSG #fixture :Hello: **plain text**",
-            #"@id=two;color=;display-name=Some\sName\: :other_user!user@host PRIVMSG #fixture :你好"#,
+            "@id=one;first-msg=1;user-id=123;color=#AB09cd;display-name=艺术家 :artist_user!user@host PRIVMSG #fixture :Hello: **plain text**",
+            #"@id=two;first-msg=0;color=;display-name=Some\sName\: :other_user!user@host PRIVMSG #fixture :你好"#,
             "@id=three;user-id=4294967296;color=#12XYZ9;display-name=Fixture :fixture!user@host PRIVMSG #fixture :\u{1}ACTION waves\u{1}",
             "@id=four;color=#112233;display-name=Outside :outside!user@host PRIVMSG #elsewhere :Ignore",
             "@display-name=Missing :missing!user@host PRIVMSG #fixture :No stable ID",
@@ -145,6 +145,12 @@ import CoreGraphics
         precondition(transcript.messages.map(\.body) == ["Hello: **plain text**", "你好", "waves"])
         precondition(transcript.messages.map(\.color) == [0xAB09CD, nil, nil])
         precondition(transcript.messages.map(\.userID) == [123, nil, nil])
+        precondition(transcript.messages.map(\.isFirstMessage) == [true, false, false])
+        for value in ["", "0", "01", "true", "invalid"] {
+            let malformed = TwitchChatMessages.parse("@id=ordinary;first-msg=\(value) :fixture!user@host PRIVMSG #fixture :Normal", channel: "fixture")
+            guard case .message(let message)? = malformed.first else { preconditionFailure("Expected ordinary message") }
+            precondition(!message.isFirstMessage, "Only an explicit server first-msg=1 may highlight a message")
+        }
         let removals = TwitchChatMessages.parse(
             "@target-msg-id=one :tmi.twitch.tv CLEARMSG #fixture :removed\r\n:tmi.twitch.tv CLEARCHAT #fixture :other_user",
             channel: "fixture")

@@ -164,6 +164,56 @@ import Foundation
         precondition(primary.phase == 0 && presentation.item?.playback === takeover &&
                      takeover.native?.starts == 1 && takeover.native?.previewQualityLimit == 0 && !takeover.muted)
         presentation.stop()
+        // Keep the same profile mounted throughout theatre and restore its
+        // media disposition without restarting a matching docked channel.
+        let profileMedia = ProfilePreviewLifetime()
+        precondition(presentation.profileDisposition(for: channel) == .preview)
+        precondition(presentation.open(channel: channel, account: account, valid: { true }, prepare: { _ in }))
+        precondition(presentation.profileDisposition(for: second) == .covered)
+        profileMedia.start(allowed: false) { fatalError("Covered profile must never start a preview") }
+        let profilePrimary = presentation.item!.playback
+        precondition(presentation.minimize())
+        precondition(presentation.profileDisposition(for: channel) == .alreadyPlaying)
+        profileMedia.start(allowed: presentation.profileDisposition(for: channel) == .preview) {
+            fatalError("Matching dock must not start a duplicate preview")
+        }
+        precondition(profileMedia.playback == nil)
+        precondition(presentation.profileDisposition(for: second) == .preview)
+        profileMedia.start(allowed: true) { TheatrePlayback(channel: second.username, preview: true) }
+        let firstInline = profileMedia.playback!
+        precondition(firstInline.muted && firstInline.phase == 3)
+        precondition(presentation.expand())
+        profileMedia.suspend()
+        precondition(firstInline.phase == 0 && profilePrimary.phase == 3 && presentation.item?.playback === profilePrimary)
+        precondition(presentation.minimize())
+        profileMedia.start(allowed: presentation.profileDisposition(for: second) == .preview) {
+            TheatrePlayback(channel: second.username, preview: true)
+        }
+        let inline = profileMedia.playback!
+        let transitionsBeforeWatch = presentation.item!.id
+        var modes: [PlaybackPresentationMode?] = []
+        presentation.changed = { modes.append($0) }
+        var detached = false
+        precondition(profileMedia.watch(detach: { player in
+            precondition(player === inline && profileMedia.playback == nil)
+            detached = true
+        }, action: { player in
+            precondition(detached && player === inline && profileMedia.playback == nil)
+            return presentation.open(channel: second, account: account, shared: player, valid: { true }, prepare: { _ in fatalError("Do not recreate inline playback") })
+        }))
+        precondition(modes == [.theatre], "Dock replacement must not visit an idle screen")
+        precondition(presentation.item?.id != transitionsBeforeWatch && presentation.item?.playback === inline &&
+                     profilePrimary.phase == 0 && inline.phase == 3 && !inline.muted && inline.native?.starts == 1)
+        profileMedia.suspend()
+        precondition(inline.phase == 3 && presentation.minimize() && presentation.profileDisposition(for: second) == .alreadyPlaying)
+        profileMedia.start(allowed: presentation.profileDisposition(for: second) == .preview) { fatalError("No duplicate after Watch") }
+        precondition(presentation.expand() && presentation.item?.playback === inline && inline.native?.starts == 1)
+        presentation.stop()
+        presentation.changed = { _ in }
+        precondition(presentation.profileDisposition(for: second) == .preview)
+        profileMedia.start(allowed: true) { TheatrePlayback(channel: second.username, preview: true) }
+        let rejected = profileMedia.playback!
+        precondition(!profileMedia.watch(detach: { _ in }, action: { _ in false }) && rejected.phase == 0 && profileMedia.playback == nil)
         let shared = TheatrePlayback(channel: channel.username, preview: true); shared.start()
         precondition(presentation.open(channel: channel, account: account, shared: shared, valid: { true }, prepare: { _ in fatalError("Shared Watch must not configure twice") }))
         precondition(presentation.item?.playback === shared && shared.native?.starts == 1 && !shared.muted)
@@ -193,6 +243,6 @@ import Foundation
         precondition(!presentation.minimize() && presentation.item?.playback.native?.starts == 0)
         presentation.cancelPendingConsent(); precondition(presentation.item == nil)
         print("INLINE_ADMISSION PASS: deferred media; one label request; discard-on-close; same-facade Watch; thumbnail choice before start; cancelled late result; rebound Close")
-        print("MINI_PLAYER_OWNERSHIP PASS: one primary, mode changes, concurrent muted preview budget, same-channel reopen, shared Watch takeover, account loss, pending consent and fade-before-retirement")
+        print("MINI_PLAYER_OWNERSHIP PASS: one primary, mode changes, concurrent muted preview budget, retained profile suspension, same-channel notice/reopen, atomic shared Watch takeover, account loss, pending consent and fade-before-retirement")
     }
 }

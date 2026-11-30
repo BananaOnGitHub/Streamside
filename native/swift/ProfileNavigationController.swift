@@ -4,6 +4,17 @@ import UIKit
 // UIKit still owns profile pushes and interactive pops.
 @MainActor final class ProfileNavigationController: UINavigationController, UINavigationControllerDelegate, UIGestureRecognizerDelegate {
     private(set) var profile: UIViewController?
+    private(set) var profileIdentity: String?
+    private var theatreCovered = false
+    var profileIsSettled: Bool {
+        guard let profile else { return false }
+        return topViewController === profile && !closing && transitionCoordinator == nil && !theatreCovered
+    }
+    func setTheatrePresented(_ covered: Bool) {
+        theatreCovered = covered
+        viewIfLoaded?.isUserInteractionEnabled = !covered
+        viewIfLoaded?.accessibilityElementsHidden = covered
+    }
     private var closing = false
     private var afterPop: (() -> Void)?
     init(root: UIViewController) {
@@ -17,11 +28,14 @@ import UIKit
     override func viewDidLoad() {
         super.viewDidLoad()
         interactivePopGestureRecognizer?.delegate = self
+        view.isUserInteractionEnabled = !theatreCovered
+        view.accessibilityElementsHidden = theatreCovered
     }
 
-    func openProfile(_ controller: UIViewController) -> Bool {
-        guard profile == nil, transitionCoordinator == nil, presentedViewController == nil else { return false }
+    func openProfile(_ controller: UIViewController, identity: String? = nil) -> Bool {
+        guard !theatreCovered, profile == nil, transitionCoordinator == nil, presentedViewController == nil else { return false }
         profile = controller
+        profileIdentity = identity
         pushViewController(controller, animated: true)
         return true
     }
@@ -38,8 +52,7 @@ import UIKit
 
     func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
         if gestureRecognizer !== interactivePopGestureRecognizer { return true }
-        guard let profile else { return false }
-        return topViewController === profile && !closing && transitionCoordinator == nil && presentedViewController == nil
+        return profileIsSettled && presentedViewController == nil
     }
 
     func navigationController(_ navigationController: UINavigationController, didShow viewController: UIViewController, animated: Bool) {
@@ -54,6 +67,7 @@ import UIKit
             }
         } else if !viewControllers.contains(where: { $0 === profile }) {
             self.profile = nil
+            profileIdentity = nil
             closing = false
             let completion = afterPop
             afterPop = nil

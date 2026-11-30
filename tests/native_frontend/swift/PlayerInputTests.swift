@@ -309,6 +309,23 @@ final class PlayerInputTests: XCTestCase {
         XCTAssertEqual(XCTWaiter.wait(for: [following], timeout: 5), .completed,
                        "Incoming messages must keep the latest row at the live edge")
         XCTAssertFalse(pill.exists)
+        let highlight = app.descendants(matching: .any)["chat.first-time-chatter"].firstMatch
+        XCTAssertTrue(highlight.waitForExistence(timeout: 5))
+        let firstMessage = app.staticTexts["Reader: Message 65"]
+        XCTAssertTrue(firstMessage.exists, "Highlight must not replace the message text")
+        XCTAssertTrue(chat.frame.contains(firstMessage.frame) && chat.frame.contains(subsequent.frame))
+        let screenBounds = app.frame
+        guard let screenshot = app.screenshot().image.cgImage else { XCTFail("Missing fixture screenshot"); return }
+        // Both messages are short and from the same synthetic user. Sample
+        // the far end of the row, away from text, avatar and scroll indicator.
+        let x = chat.frame.maxX - 27
+        guard let colored = screenPixel(CGPoint(x: x, y: firstMessage.frame.midY), bounds: screenBounds, image: screenshot),
+              let ordinary = screenPixel(CGPoint(x: x, y: subsequent.frame.midY), bounds: screenBounds, image: screenshot) else {
+            XCTFail("First-message and normal row pixels must be visible"); return
+        }
+        let difference = zip(colored.prefix(3), ordinary.prefix(3)).map { abs(Int($0.0) - Int($0.1)) }.max() ?? 0
+        XCTAssertGreaterThanOrEqual(difference, 9, "The actual row background must stand out; the next message from the same user does not")
+        print("FIRST_CHATTER_HIGHLIGHT PASS: explicit IRC flag, unchanged message text and distinct rendered row background")
         toggle.tap()
         let expanded = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
             abs(chat.frame.minY - expandedTop) < 2
@@ -485,6 +502,37 @@ final class PlayerInputTests: XCTestCase {
         XCTAssertTrue(concurrent.waitForExistence(timeout: 5))
         XCTAssertTrue(mini.isHittable && followed.isHittable && stop.isHittable)
         XCTAssertEqual(mini.frame.width, regular.width, accuracy: 2)
+        app.buttons["Remember profile state"].tap()
+        let retainedProfile = app.buttons["Profile state retained"]
+        XCTAssertTrue(retainedProfile.waitForExistence(timeout: 5))
+        mini.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+        XCTAssertTrue(minimize.waitForExistence(timeout: 5)); assertDismissed(mini)
+        XCTAssertTrue(app.staticTexts["Profile preview suspended"].waitForExistence(timeout: 5))
+        wait(ownership, label: "Starts: 1; same surface: yes")
+        minimize.tap()
+        XCTAssertTrue(retainedProfile.waitForExistence(timeout: 5), "Dock expansion must return to the same profile")
+        XCTAssertTrue(concurrent.waitForExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts["Profile preview starts: 2"].exists)
+        let profileVideo = app.buttons["Watch profile fixture video"]
+        XCTAssertTrue(profileVideo.isHittable); profileVideo.tap()
+        XCTAssertTrue(minimize.waitForExistence(timeout: 5)); assertDismissed(mini)
+        XCTAssertTrue(app.staticTexts["Profile Watch transferred same player"].waitForExistence(timeout: 5))
+        wait(ownership, label: "Starts: 1; same surface: yes")
+        minimize.tap()
+        let notice = app.descendants(matching: .any)["profile.already-playing"].firstMatch
+        XCTAssertTrue(notice.waitForExistence(timeout: 5), "Returning to the currently playing profile must show the notice")
+        XCTAssertTrue(retainedProfile.exists)
+        XCTAssertFalse(concurrent.exists)
+        XCTAssertFalse(profileVideo.exists)
+        XCTAssertTrue(app.staticTexts["Profile preview starts: 2"].exists, "Do not allocate another player on the current stream's profile")
+        app.buttons["profile.watch"].tap()
+        XCTAssertTrue(minimize.waitForExistence(timeout: 5))
+        wait(ownership, label: "Starts: 1; same surface: yes")
+        minimize.tap()
+        XCTAssertTrue(notice.waitForExistence(timeout: 5))
+        XCTAssertTrue(retainedProfile.exists)
+        XCTAssertTrue(app.staticTexts["Profile preview starts: 2"].exists)
+        print("PROFILE_RETAINED_PLAYBACK PASS: dock overlay and secondary Watch preserve the mounted profile; covered preview stopped; matching dock notice reopens without a second preview")
         closeProfile.tap()
         XCTAssertTrue(profile.waitForExistence(timeout: 5)); assertDismissed(closeProfile)
         wait(ownership, label: "Starts: 1; same surface: yes")
@@ -752,6 +800,13 @@ final class PlayerInputTests: XCTestCase {
         let bounds = app.frame
         guard bounds.width > 0, bounds.height > 0,
               let image = app.screenshot().image.cgImage else { return nil }
+        guard let bytes = screenPixel(point, bounds: bounds, image: image) else { return nil }
+        if bytes[0] > 140 && bytes[1] < 70 && bytes[2] < 70 { return 0 }
+        if bytes[2] > 140 && bytes[1] < 70 && bytes[0] < 70 { return 1 }
+        return nil
+    }
+    private func screenPixel(_ point: CGPoint, bounds: CGRect, image: CGImage) -> [UInt8]? {
+        guard bounds.width > 0, bounds.height > 0, bounds.contains(point) else { return nil }
         let x = (point.x - bounds.minX) / bounds.width * CGFloat(image.width)
         let y = (point.y - bounds.minY) / bounds.height * CGFloat(image.height)
         guard let pixel = image.cropping(to: CGRect(x: x, y: y, width: 1, height: 1)) else { return nil }
@@ -762,10 +817,7 @@ final class PlayerInputTests: XCTestCase {
                 bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue | CGBitmapInfo.byteOrder32Big.rawValue) else { return false }
             context.draw(pixel, in: CGRect(x: 0, y: 0, width: 1, height: 1)); return true
         }
-        guard valid else { return nil }
-        if bytes[0] > 140 && bytes[1] < 70 && bytes[2] < 70 { return 0 }
-        if bytes[2] > 140 && bytes[1] < 70 && bytes[0] < 70 { return 1 }
-        return nil
+        return valid ? bytes : nil
     }
     private func assertPreviewStatus(_ status: XCUIElement, spinner: XCUIElement, inside bounds: CGRect,
                                      file: StaticString = #filePath, line: UInt = #line) {

@@ -32,6 +32,27 @@ struct PreviewPlacement {
     }
 }
 
+// Configuration.plain only tints text on some releases. Keep a visible
+// full-width row response for even a short tap, with a soft release. The
+// native UIButton still owns tracking, cancellation and the original hit box.
+@MainActor final class PreviewActionButton: UIButton {
+    override var isHighlighted: Bool {
+        didSet {
+            guard oldValue != isHighlighted else { return }
+            let fill: UIColor = isHighlighted ? UIColor.label.withAlphaComponent(0.16) : .clear
+            if isHighlighted || UIAccessibility.isReduceMotionEnabled {
+                layer.removeAnimation(forKey: "backgroundColor")
+                UIView.performWithoutAnimation { self.backgroundColor = fill }
+            } else {
+                UIView.animate(withDuration: 0.18, delay: 0,
+                               options: [.allowUserInteraction, .beginFromCurrentState, .curveEaseOut]) {
+                    self.backgroundColor = fill
+                }
+            }
+        }
+    }
+}
+
 private struct PreviewActionTarget: UIViewRepresentable {
     let title: String
     let icon: String
@@ -46,8 +67,12 @@ private struct PreviewActionTarget: UIViewRepresentable {
     func makeCoordinator() -> Coordinator { Coordinator() }
 
     func makeUIView(context: Context) -> UIButton {
-        let button = UIButton(type: .system)
+        let button = PreviewActionButton(type: .system)
         button.isAccessibilityElement = true
+        button.layer.cornerRadius = 10
+        button.layer.cornerCurve = .continuous
+        button.clipsToBounds = true
+        button.backgroundColor = .clear
         button.contentHorizontalAlignment = .leading
         button.addTarget(context.coordinator, action: #selector(Coordinator.activate), for: .touchUpInside)
         return button

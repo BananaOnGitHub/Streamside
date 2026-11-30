@@ -496,6 +496,10 @@ private struct ChatReadingFixture: View {
 
     nonisolated private static func messages(_ indices: ClosedRange<Int>) -> [TwitchChatEvent] {
         indices.map { index in
+            if index == 65 || index == 66 {
+                let first = index == 65 ? "1" : "0"
+                return TwitchChatMessages.parse("@id=\(index);first-msg=\(first);user-id=1;color=#00AF99;display-name=Reader :reader!user@host PRIVMSG #fixture :Message \(index)", channel: "fixture").first!
+            }
             if index == 69 {
                 return .message(.init(id: "69", login: "reader", displayName: "Reader", color: 0x00AF99,
                     body: "FixtureWave Themed100", emotes: [.init(id: "fixture_art", start: 0, end: 10)], bits: 100))

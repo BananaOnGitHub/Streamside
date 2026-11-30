@@ -1009,17 +1009,19 @@ final class PlayerInputTests: XCTestCase {
         tap(app.buttons["player.share"])
         tap(app.buttons["player.system-share"])
         // Cold share-sheet startup can expose the Copy child text before UIKit
-        // aggregates that label onto its action cell. Scope the actual cell by
-        // its visible child, then still tap it and verify the clipboard URL.
+        // aggregates that label onto its action cell, and out-of-process
+        // ShareSheet accessibility IPC can take ~9 seconds per poll. Scope the
+        // actual cell by its visible child with enough settling budget for
+        // multiple polls, then still tap it and verify the clipboard URL.
         let copyActivity = app.otherElements["ActivityListView"].cells
             .containing(.staticText, identifier: "Copy").firstMatch
-        let systemShareAppeared = copyActivity.waitForExistence(timeout: 10)
+        let systemShareAppeared = copyActivity.waitForExistence(timeout: 30)
         if !systemShareAppeared { print("SYSTEM_SHARE_SNAPSHOT\n" + app.debugDescription) }
         XCTAssertTrue(systemShareAppeared, "System activity Copy cell did not appear")
         XCTAssertTrue(copyActivity.isHittable)
         copyActivity.tap()
         let dismissedShare = XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == false"), object: copyActivity)
-        XCTAssertEqual(XCTWaiter.wait(for: [dismissedShare], timeout: 5), .completed)
+        XCTAssertEqual(XCTWaiter.wait(for: [dismissedShare], timeout: 10), .completed)
         dismissPopover(app.buttons["player.system-share"], in: app)
         readCopiedLink(in: app)
         print("PLAYER_CLIPBOARD PASS: three fresh production Copy Link round trips and UIKit Share Copy through system Paste")

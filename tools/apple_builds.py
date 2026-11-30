@@ -60,11 +60,11 @@ class Codemagic:
         except (OSError, ValueError):
             raise ServiceError('Codemagic network or response failure') from None
 
-    def history(self):
+    def history(self, team=None):
         builds, cursor = [], None
         for _ in range(10):
             suffix = '' if cursor is None else '&cursor=' + urllib.parse.quote(cursor, safe='')
-            page = self.request('teams/' + CONFIG['codemagic_personal_team'] + '/builds?page_size=100' + suffix)
+            page = self.request('teams/' + (team or CONFIG['codemagic_personal_team']) + '/builds?page_size=100' + suffix)
             builds.extend(page['data'])
             cursor = page['cursor']
             if not cursor:
@@ -118,9 +118,56 @@ def budget(user, history, samples):
                 reason='Verified free budget available' if enough else 'Insufficient conservative free budget')
 
 
+def team_config():
+    path = Path(os.environ.get('STREAMSIDE_CODEMAGIC_TEAM_FILE',
+                Path(os.environ.get('XDG_CONFIG_HOME', Path.home() / '.config')) / 'streamside/codemagic-team.json'))
+    if not path.exists():
+        return None
+    info = path.lstat()
+    if not stat.S_ISREG(info.st_mode) or info.st_mode & 0o077 or info.st_uid != os.getuid():
+        raise ServiceError('Team selection file must be private and owned by this user')
+    config = json.loads(path.read_text())
+    if set(config) != {'team', 'app'} or any(not re.fullmatch('[a-f0-9]{24}', v) for v in config.values()):
+        raise ServiceError('Invalid team selection file')
+    return config
+
+
+def team_plan(client, user, config):
+    team = next(t for t in user['teams'] if t['_id'] == config['team'])
+    billing = team['billing']
+    # An explicitly assigned M2 slot on a custom plan is distinct from an
+    # unlimited-minute claim. Do not opt into metered build charges.
+    if not (team['instanceType'] == 'mac_mini_m2' and billing['hasCustomPlan'] is True
+            and billing['meteredSubscriptionStatus'] == 'disabled'
+            and billing['hasMeteredSubscription'] is False
+            and team['buildTimes']['monthlyFreeBuildTimeLimit'] is None
+            and billing['usage']['freeLimit']['buildTime'] is None
+            and config['app'] in team['applicationIds']):
+        raise ValueError('Team plan or application changed')
+    result = client.request('teams/' + config['team'] + '/apps')
+    app = next(a for a in result['data'] if a['id'] == config['app'])
+    if app['archived'] or app['settings_source'] != 'file' or app['repository']['url'].rstrip('/') != 'https://github.com/' + CONFIG['repository']:
+        raise ValueError('Team application repository or settings mismatch')
+    history = client.history(config['team'])
+    if any(b['status'] not in TERMINAL for b in history):
+        return None
+    return dict(provider='codemagic', codemagic_team=config['team'], codemagic_app=config['app'],
+                reason='Verified configured custom-plan team M2; no active team builds')
+
+
+
 def select(client):
     try:
         user = client.request('user', legacy=True)['user']
+        team = team_config()
+        if team:
+            try:
+                decision = team_plan(client, user, team)
+                if decision:
+                    return decision
+            except (ServiceError, KeyError, TypeError, ValueError, StopIteration):
+                return dict(provider='github', reason='Configured Codemagic team unavailable or unrecognized')
+            return dict(provider='github', reason='Configured M2 team slot occupied')
         history = client.history()
         samples = []
         for b in history:
@@ -130,7 +177,7 @@ def select(client):
                 if detail['instance_type'] == 'mac_mini_m2' and detail['config']['xcode_version'] == '26.6':
                     samples.append(seconds(detail))
         return budget(user, history, samples)
-    except (ServiceError, KeyError, TypeError, ValueError):
+    except (OSError, ServiceError, KeyError, TypeError, ValueError):
         return dict(provider='github', reason='Codemagic quota/history unavailable or unrecognized; no build submitted')
 
 
@@ -172,14 +219,24 @@ def start(client, revision, ticket):
     # Adopt an existing run of this exact source instead of duplicating a UI/API dispatch.
     if client:
         try:
-            matches = [b for b in client.history() if b['app_id'] == CONFIG['codemagic_app']
+            team = team_config()
+            if team:
+                matches = [b for b in client.history(team['team']) if b['app_id'] == team['app']
+                           and b['workflow']['id'] == CONFIG['codemagic_workflow']
+                           and (b.get('commit') or {}).get('hash') == revision]
+                if matches:
+                    record = dict(provider='codemagic', source_revision=revision, build_id=matches[0]['id'],
+                                  codemagic_team=team['team'], codemagic_app=team['app'], adopted=True)
+                    write(ticket, record)
+                    return record
+            matches = [b for b in ([] if team else client.history()) if b['app_id'] == CONFIG['codemagic_app']
                        and b['workflow']['id'] == CONFIG['codemagic_workflow']
                        and (b.get('commit') or {}).get('hash') == revision]
             if matches:
                 record = dict(provider='codemagic', source_revision=revision, build_id=matches[0]['id'], adopted=True)
                 write(ticket, record)
                 return record
-        except ServiceError:
+        except (OSError, ServiceError, KeyError, TypeError, ValueError):
             pass
     matches = github_runs(revision)
     if matches:
@@ -191,7 +248,7 @@ def start(client, revision, ticket):
     # Persist BEFORE the non-idempotent request. An uncertain response must never start another job.
     write(ticket, record)
     if decision['provider'] == 'codemagic':
-        response = client.request('apps/' + CONFIG['codemagic_app'] + '/builds', dict(
+        response = client.request('apps/' + record.get('codemagic_app', CONFIG['codemagic_app']) + '/builds', dict(
             workflow_id=CONFIG['codemagic_workflow'], branch=CONFIG['branch'], instance_type='mac_mini_m2',
             labels=['ssn-' + revision], environment=dict(variables={'SSN_EXPECTED_REVISION': revision})))
         record['build_id'] = response['data']['id']
@@ -210,7 +267,8 @@ def status(client, record, ticket):
             if matches:
                 record['build_id'] = str(matches[0]['databaseId'])
         elif client:
-            matches = [b for b in client.history() if 'ssn-' + record['source_revision'] in b['labels']]
+            history = client.history(record['codemagic_team']) if record.get('codemagic_team') else client.history()
+            matches = [b for b in history if b['app_id'] == record.get('codemagic_app', CONFIG['codemagic_app']) and 'ssn-' + record['source_revision'] in b['labels']]
             if matches:
                 record['build_id'] = matches[0]['id']
         if not record.get('build_id'):
@@ -220,7 +278,7 @@ def status(client, record, ticket):
         if (b.get('commit') or {}).get('hash') != record['source_revision']:
             raise ServiceError('Codemagic source mismatch or checkout not yet reported')
         record.update(status=b['status'], successful=b['status'] == 'finished',
-            url='https://codemagic.io/app/' + CONFIG['codemagic_app'] + '/build/' + record['build_id'])
+            url='https://codemagic.io/app/' + record.get('codemagic_app', CONFIG['codemagic_app']) + '/build/' + record['build_id'])
     else:
         b = json.loads(gh('run', 'view', record['build_id'], '--repo', CONFIG['repository'],
                           '--json', 'status,conclusion,url,headSha'))

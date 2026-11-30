@@ -1,8 +1,9 @@
 # Hosted Apple builds
 
-Use Ubuntu to select one hosted provider for `feat/native-frontend`. Codemagic
-M2 is preferred while its verified personal free-minutes budget is sufficient;
-GitHub Actions is the fallback. No local Mac or signing credential is required.
+Use Ubuntu to select one hosted provider for `feat/native-frontend`. A locally configured
+Codemagic custom-plan M2 team is preferred when its assigned slot is available;
+otherwise use GitHub Actions. Without a team configuration, the original
+personal free-minutes selector applies. No local Mac or signing credential is required.
 Donor-free native Linux CI remains automatic. Apple builds are explicitly requested so a push
 does not start duplicate macOS jobs.
 
@@ -30,6 +31,22 @@ Use an authenticated `gh` installation. Keep the Codemagic API token in
 credentials into commands, Git, CI variables, reports or build artifacts.
 No Codemagic token is installed in GitHub Actions. A missing/unusable local token
 selects GitHub Actions.
+
+## Assigned team M2 slot
+
+Keep the team and app IDs in a private mode-0600
+`$XDG_CONFIG_HOME/streamside/codemagic-team.json` (default
+`~/.config/streamside/codemagic-team.json`), with keys `team` and `app`.
+`STREAMSIDE_CODEMAGIC_TEAM_FILE` can override the path. The dispatcher verifies
+membership, repository identity, file-based workflow settings, M2 instance,
+custom plan, disabled metered subscription, absent numerical free limit, and
+no unfinished team builds before selecting the team. This is an admission
+policy for an assigned M2 slot, not a guarantee of unlimited billing or quota.
+If the configured team is unavailable or occupied, use GitHub Actions; do not
+submit to the personal app. Build tickets retain the selected app and team IDs
+for source-bound status and retrieval. Older personal tickets remain readable
+if the account still has access. The existing repository YAML workflow remains
+the requested build configuration.
 
 ## Budget and source admission
 

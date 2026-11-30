@@ -16,6 +16,9 @@ import apple_builds as builds
 
 class Routing(unittest.TestCase):
     def setUp(self):
+        override = patch.object(builds, 'team_config', return_value=None)
+        override.start()
+        self.addCleanup(override.stop)
         self.user = dict(personalTeam={'_id': builds.CONFIG['codemagic_personal_team']},
             buildTimes=dict(monthlyFreeBuildTimeLimit=30000, currentPeriod={'free': 660}),
             billing={'usage': dict(freeLimit={'buildTime': 30000},
@@ -60,6 +63,32 @@ class Routing(unittest.TestCase):
         result = builds.select(Client())
         self.assertEqual(result['provider'], 'github')
         self.assertIn('unavailable', result['reason'])
+
+    def test_configured_team_prefers_assigned_slot_and_falls_back_to_github(self):
+        config = {'team': 'a'*24, 'app': 'b'*24}
+        team = dict(_id=config['team'], instanceType='mac_mini_m2', applicationIds=[config['app']],
+            billing=dict(hasCustomPlan=True, meteredSubscriptionStatus='disabled', hasMeteredSubscription=False,
+                         usage={'freeLimit': {'buildTime': None}}),
+            buildTimes={'monthlyFreeBuildTimeLimit': None})
+        app = dict(id=config['app'], archived=False, settings_source='file',
+                   repository={'url': 'https://github.com/' + builds.CONFIG['repository']})
+        class Client:
+            active = False
+            def request(self, path, **kwargs):
+                return {'user': {'teams': [team]}} if path == 'user' else {'data': [app]}
+            def history(self, team_id):
+                assert team_id == config['team']
+                return [{'status': 'building'}] if self.active else []
+        client = Client()
+        with patch.object(builds, 'team_config', return_value=config):
+            decision = builds.select(client)
+            self.assertEqual(decision['provider'], 'codemagic')
+            self.assertEqual(decision['codemagic_app'], config['app'])
+            client.active = True
+            self.assertEqual(builds.select(client)['provider'], 'github')
+            client.active = False
+            team['billing']['hasMeteredSubscription'] = True
+            self.assertEqual(builds.select(client)['provider'], 'github')
 
     def test_pending_submission_prevents_double_start(self):
         with tempfile.TemporaryDirectory() as d:

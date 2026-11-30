@@ -45,14 +45,15 @@ import UIKit
                 if let item = presentation.item, let native = item.playback.native {
                     PassivePlayerSurface(surface: native.view)
                         .id(item.id)
-                        .task {
+                        .task(id: item.id) {
+                            guard presentation.item?.id == item.id else { return }
                             if observedItemID != item.id {
                                 observedItemID = item.id
                                 parentID = nil; sameSurface = true; surfaceAttached = false
                             }
                             // Verify the *actual* UIView remains in the same container,
                             // not just that a model identifier stays constant.
-                            while !Task.isCancelled {
+                            while !Task.isCancelled && presentation.item?.id == item.id {
                                 if let parent = native.view.superview, native.view.window != nil {
                                     let id = ObjectIdentifier(parent)
                                     if let parentID, parentID != id { sameSurface = false }

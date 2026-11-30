@@ -16,6 +16,9 @@ enum PlaybackDockTiming {
 }
 
 struct PlaybackDockLayout: Equatable {
+    static let stopHitSize: CGFloat = 44
+    static let stopCenterInset: CGFloat = 18
+
     let theatre: CGRect
     let tabs: CGRect
     let panel: CGRect

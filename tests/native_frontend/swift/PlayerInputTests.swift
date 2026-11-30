@@ -506,14 +506,17 @@ final class PlayerInputTests: XCTestCase {
         XCTAssertTrue(closeProfile.waitForExistence(timeout: 5))
         let concurrent = app.staticTexts["Primary playing; secondary muted"]
         XCTAssertTrue(concurrent.waitForExistence(timeout: 5))
-        // The profile can become accessible before its UIKit push and the
-        // dock's arrival animations finish. Require each real target to become
-        // hittable, with an individual diagnostic if any remains obstructed.
-        for (control, name) in [(mini, "MiniPlayer"), (followed, "Followed tab"), (stop, "Stop stream")] {
+        // The profile can become accessible before the UIKit transition.
+        // Stop has a separate coordinate test below: its accessibility frame
+        // lies within the video frame, but its actual touch region does not.
+        for (control, name) in [(mini, "MiniPlayer"), (followed, "Followed tab")] {
             let reachable = XCTNSPredicateExpectation(predicate: NSPredicate(format: "hittable == true"), object: control)
             XCTAssertEqual(XCTWaiter.wait(for: [reachable], timeout: 8), .completed, "\(name) must be reachable over the profile")
         }
         XCTAssertEqual(mini.frame.width, regular.width, accuracy: 2)
+        XCTAssertTrue(stop.waitForExistence(timeout: 5))
+        XCTAssertEqual(stop.frame.width, 44, accuracy: 2)
+        XCTAssertEqual(stop.frame.height, 44, accuracy: 2)
         app.buttons["Remember profile state"].tap()
         let retainedProfile = app.buttons["Profile state retained"]
         XCTAssertTrue(retainedProfile.waitForExistence(timeout: 5))
@@ -530,6 +533,7 @@ final class PlayerInputTests: XCTestCase {
         XCTAssertTrue(minimize.waitForExistence(timeout: 5)); assertDismissed(mini)
         XCTAssertTrue(app.staticTexts["Profile Watch transferred same player"].waitForExistence(timeout: 5))
         wait(ownership, label: "Starts: 1; same surface: yes")
+        waitValue(header, value: "Video matches header")
         minimize.tap()
         let notice = app.descendants(matching: .any)["profile.already-playing"].firstMatch
         XCTAssertTrue(notice.waitForExistence(timeout: 5), "Returning to the currently playing profile must show the notice")
@@ -544,7 +548,25 @@ final class PlayerInputTests: XCTestCase {
         XCTAssertTrue(notice.waitForExistence(timeout: 5))
         XCTAssertTrue(retainedProfile.exists)
         XCTAssertTrue(app.staticTexts["Profile preview starts: 2"].exists)
-        print("PROFILE_RETAINED_PLAYBACK PASS: dock overlay and secondary Watch preserve the mounted profile; covered preview stopped; matching dock notice reopens without a second preview")
+        // A real touch on the visible close glyph must stop the player,
+        // rather than expand the video beneath it, and leave the profile open.
+        XCTAssertTrue(stop.waitForExistence(timeout: 5))
+        stop.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+        assertDismissed(mini); assertDismissed(stop)
+        XCTAssertFalse(minimize.exists, "Stop must not trigger Expand")
+        XCTAssertTrue(retainedProfile.exists)
+        XCTAssertTrue(profileVideo.waitForExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts["Profile preview starts: 3"].exists)
+        // Watch from the remaining profile without a primary: keep exercising
+        // the original dock checks with the newly promoted actual surface.
+        profileVideo.tap()
+        XCTAssertTrue(minimize.waitForExistence(timeout: 5))
+        wait(ownership, label: "Starts: 1; same surface: yes")
+        minimize.tap()
+        XCTAssertTrue(notice.waitForExistence(timeout: 5))
+        XCTAssertTrue(retainedProfile.exists)
+        XCTAssertTrue(app.staticTexts["Profile preview starts: 3"].exists)
+        print("PROFILE_RETAINED_PLAYBACK PASS: dock overlay and secondary Watch preserve the mounted profile; covered preview stopped; matching dock notice reopens without a second preview; physical Stop tap retains profile")
         closeProfile.tap()
         XCTAssertTrue(profile.waitForExistence(timeout: 5)); assertDismissed(closeProfile)
         wait(ownership, label: "Starts: 1; same surface: yes")
@@ -588,7 +610,8 @@ final class PlayerInputTests: XCTestCase {
         assertDismissed(search)
         followed.tap(); XCTAssertTrue(search.waitForExistence(timeout: 5))
         XCTAssertTrue(stop.waitForExistence(timeout: 5))
-        stop.tap(); assertDismissed(mini); assertDismissed(stop)
+        stop.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+        assertDismissed(mini); assertDismissed(stop)
         XCTAssertTrue(followed.exists); XCTAssertTrue(search.exists)
         // Query the visible retirement label directly. SwiftUI safe-area
         // inset accessibility can inherit a List's identifier after scrolling.

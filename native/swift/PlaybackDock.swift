@@ -55,6 +55,27 @@ private struct DockNavigation: View {
     }
 }
 
+// The close control overlaps the upper-right video corner visually, but
+// the two controls must never compete for the same touch.
+private struct DockExpandHitShape: Shape {
+    let stopReady: Bool
+    func path(in rect: CGRect) -> Path {
+        guard stopReady else { return Path(rect) }
+        let overlap = PlaybackDockLayout.stopCenterInset + PlaybackDockLayout.stopHitSize / 2
+        let left = max(rect.minX, rect.maxX - overlap)
+        let bottom = min(rect.maxY, rect.minY + overlap)
+        var path = Path()
+        path.move(to: CGPoint(x: rect.minX, y: rect.minY))
+        path.addLine(to: CGPoint(x: left, y: rect.minY))
+        path.addLine(to: CGPoint(x: left, y: bottom))
+        path.addLine(to: CGPoint(x: rect.maxX, y: bottom))
+        path.addLine(to: CGPoint(x: rect.maxX, y: rect.maxY))
+        path.addLine(to: CGPoint(x: rect.minX, y: rect.maxY))
+        path.closeSubpath()
+        return path
+    }
+}
+
 // One persistent video slot moves across the shell's coordinate space. The
 // theatre and dock supply their own hit targets above it, never another media
 // representable. This view is also exercised with an actual synthetic UIView.
@@ -140,7 +161,7 @@ struct PlaybackDockScene<Feed: View, Video: View, Theatre: View>: View {
                 } else if docked {
                     Button(action: expand) {
                         Color.clear.frame(width: layout.video.width, height: layout.video.height)
-                            .contentShape(Rectangle())
+                            .contentShape(.interaction, DockExpandHitShape(stopReady: closeReady && !visualClosing && !closing))
                     }
                     .buttonStyle(.plain).accessibilityLabel("Expand stream")
                     .accessibilityIdentifier("dock.expand")
@@ -150,13 +171,15 @@ struct PlaybackDockScene<Feed: View, Video: View, Theatre: View>: View {
                         Image(systemName: "xmark").font(.caption.weight(.semibold))
                             .foregroundStyle(.white).frame(width: 27, height: 27)
                             .background(.black.opacity(0.66), in: Circle())
-                            .frame(width: 44, height: 44).contentShape(Rectangle())
+                            .frame(width: PlaybackDockLayout.stopHitSize, height: PlaybackDockLayout.stopHitSize)
+                            .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain).accessibilityLabel("Stop stream")
                     .accessibilityIdentifier("dock.stop")
                     .opacity(closeReady && !visualClosing ? 1 : 0)
                     .allowsHitTesting(closeReady && !closing).accessibilityHidden(!closeReady || closing)
-                    .position(x: layout.video.maxX - 18, y: layout.video.minY + 18).zIndex(7)
+                    .position(x: layout.video.maxX - PlaybackDockLayout.stopCenterInset,
+                              y: layout.video.minY + PlaybackDockLayout.stopCenterInset).zIndex(7)
                 }
             }
             .frame(width: proxy.size.width, height: proxy.size.height)

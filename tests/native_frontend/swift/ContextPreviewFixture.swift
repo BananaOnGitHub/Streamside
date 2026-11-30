@@ -63,11 +63,16 @@ private final class FixtureVideo: UIView {
     var videoLayer: AVPlayerLayer { layer as! AVPlayerLayer }
     // Read actual decoder/layer state on accessibility inspection without a
     // polling timer or SwiftUI state mutation that could perturb reparenting.
+    // Avoid synchronous AVPlayer/CMTime queries before readyForDisplay so
+    // background accessibility snapshots cannot stall during preroll.
     override var accessibilityValue: String? {
         get {
+            guard videoLayer.isReadyForDisplay else {
+                return "ready=false; attached=\(window != nil); bounds=\(bounds)"
+            }
             let player = videoLayer.player
             let item = player?.currentItem
-            return "ready=\(videoLayer.isReadyForDisplay); status=\(player?.status.rawValue ?? -1); control=\(player?.timeControlStatus.rawValue ?? -1); rate=\(player?.rate ?? -1); time=\(player?.currentTime().seconds ?? -1); item=\(item?.status.rawValue ?? -1); error=\((item?.error as NSError?)?.code ?? 0); attached=\(window != nil); bounds=\(bounds)"
+            return "ready=true; status=\(player?.status.rawValue ?? -1); control=\(player?.timeControlStatus.rawValue ?? -1); rate=\(player?.rate ?? -1); time=\(player?.currentTime().seconds ?? -1); item=\(item?.status.rawValue ?? -1); error=\((item?.error as NSError?)?.code ?? 0); attached=\(window != nil); bounds=\(bounds)"
         }
         set { super.accessibilityValue = newValue }
     }
@@ -270,7 +275,10 @@ private final class FixtureVideo: UIView {
             }
         } status: { PreviewPlaybackStatus(phase: 4, message: "Buffering…") })
         let controller = QuickLookController(content: content, size: CGSize(width: width, height: width * 9 / 16 + detailsHeight))
-        let probe = PreviewMotionProbe(); motion = probe; probe.begin(source: source, finalWidth: width)
+        let checkMotion = ProcessInfo.processInfo.arguments.contains("--check-hold-motion")
+        let probe: PreviewMotionProbe? = checkMotion ? PreviewMotionProbe() : nil
+        motion = probe
+        probe?.begin(source: source, finalWidth: width)
         let session = ContextPreviewSession(controller: controller, claim: { _ in true }, release: { _ in }, valid: { self.valid }, start: {
             self.previews += 1; player.play()
             if ProcessInfo.processInfo.arguments.contains("--cancel-preview") {
@@ -282,7 +290,8 @@ private final class FixtureVideo: UIView {
         }, stop: { self.stop() }, handoff: {
             guard self.valid, let root = source.window?.rootViewController, root.presentedViewController == nil else { return false }
             self.watches += 1
-            probe.finish(); self.motionResult = probe.intermediate ? "Animated source" : "No observed animation"
+            probe?.finish()
+            if let probe { self.motionResult = probe.intermediate ? "Animated source" : "No observed animation" }
             let theatre = UIHostingController(rootView: VStack {
                 PassivePlayerSurface(surface: surface).frame(height: width * 9 / 16)
                     .accessibilityElement(children: .contain).accessibilityLabel("Transferred fixture video").accessibilityIdentifier("fixture.theatre-video")

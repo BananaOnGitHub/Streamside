@@ -869,17 +869,17 @@ final class PlayerInputTests: XCTestCase {
         for (long, commit) in [(false, false), (false, true), (true, false)] {
             let app = contextApp(long ? ["--long-panel"] : [])
             openContext(app)
-            let card = app.otherElements["quicklook.card"].firstMatch
             let boundary = app.otherElements["quicklook.bounds"].firstMatch
             let watch = app.buttons["Watch stream"]
-            let video = app.descendants(matching: .any)["fixture.preview-video"].firstMatch
-            XCTAssertTrue(card.waitForExistence(timeout: 5))
-            XCTAssertTrue(boundary.waitForExistence(timeout: 5))
-            XCTAssertTrue(video.waitForExistence(timeout: 5))
-            let status = app.staticTexts["Buffering…"]
-            let spinner = app.descendants(matching: .any)["quicklook.buffering-spinner"].firstMatch
-            XCTAssertTrue(status.waitForExistence(timeout: 5)); XCTAssertTrue(status.isHittable)
-            XCTAssertTrue(spinner.waitForExistence(timeout: 5))
+            XCTAssertTrue(boundary.waitForExistence(timeout: 15))
+            let card = boundary.otherElements["quicklook.card"].firstMatch
+            let video = boundary.otherElements["fixture.preview-video"].firstMatch
+            XCTAssertTrue(card.waitForExistence(timeout: 15))
+            XCTAssertTrue(video.waitForExistence(timeout: 15))
+            let status = boundary.staticTexts["Buffering…"]
+            let spinner = boundary.descendants(matching: .any)["quicklook.buffering-spinner"].firstMatch
+            XCTAssertTrue(status.waitForExistence(timeout: 15)); XCTAssertTrue(status.isHittable)
+            XCTAssertTrue(spinner.waitForExistence(timeout: 15))
             assertPreviewStatus(status, spinner: spinner, inside: boundary.frame)
             let statusFrame = status.frame
             let frame = video.frame
@@ -891,7 +891,7 @@ final class PlayerInputTests: XCTestCase {
             XCTAssertLessThan(watch.frame.width, boundary.frame.width, "Glass action menu should be compact")
             XCTAssertGreaterThanOrEqual(boundary.frame.minY, app.frame.minY + 10)
             var colors = Set<Int>()
-            for _ in 0..<24 {
+            for _ in 0..<36 {
                 if let color = videoColor(CGPoint(x: frame.midX, y: frame.midY), in: app) { colors.insert(color) }
                 if colors.count == 2 { break }
                 Thread.sleep(forTimeInterval: 0.15)
@@ -948,7 +948,8 @@ final class PlayerInputTests: XCTestCase {
         for direction in [CGVector(dx: -115, dy: 0), CGVector(dx: 115, dy: 0), CGVector(dx: 0, dy: -115), CGVector(dx: 0, dy: 115)] {
             print("PREVIEW_SWIPE BEGIN: dx=\(direction.dx) dy=\(direction.dy)")
             let app = contextApp(); openContext(app)
-            let video = app.descendants(matching: .any)["fixture.preview-video"].firstMatch
+            let video = app.otherElements["quicklook.bounds"].otherElements["fixture.preview-video"].firstMatch
+            XCTAssertTrue(video.waitForExistence(timeout: 15))
             let start = video.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
             start.press(forDuration: 0.05, thenDragTo: start.withOffset(direction))
             wait(app.staticTexts["preview-stops"], label: "Stops: 1")

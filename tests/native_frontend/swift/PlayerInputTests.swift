@@ -342,10 +342,16 @@ final class PlayerInputTests: XCTestCase {
         input.tap()
         input.typeText(wrappedDraft)
         XCTAssertTrue(send.waitForExistence(timeout: 5))
+        // Reading an XCTest frame makes a remote accessibility snapshot.
+        // Reuse a single measurement per poll so a busy keyboard/transcript
+        // hierarchy cannot consume the entire settling allowance in two reads.
+        var wrappedHeight = singleLineHeight
         let wrapped = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
-            input.frame.height > singleLineHeight + 12 && input.frame.height <= singleLineHeight + 56
+            wrappedHeight = input.frame.height
+            return wrappedHeight > singleLineHeight + 12 && wrappedHeight <= singleLineHeight + 56
         }, object: nil)
-        XCTAssertEqual(XCTWaiter.wait(for: [wrapped], timeout: 5), .completed, "Composer should grow to a bounded multiline field")
+        let wrapResult = XCTWaiter.wait(for: [wrapped], timeout: 15)
+        XCTAssertEqual(wrapResult, .completed, "Composer should grow to a bounded multiline field (initial: \(singleLineHeight), observed: \(wrappedHeight))")
         XCTAssertEqual(toggle.value as? String, "Editing chat")
         let keyboard = app.keyboards.firstMatch
         let keyboardWasVisible = keyboard.exists

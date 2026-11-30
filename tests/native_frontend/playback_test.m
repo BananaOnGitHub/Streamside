@@ -66,7 +66,7 @@ __attribute__((objc_runtime_name("_TtC6PMHTTP11HTTPManager")))
 - (void)requestCancel { cancels++; }
 @end
 id ssn_playback_request(id channel) { (void)channel;requests++;return [TestPromise new]; }
-static BOOL reducedQualities=NO;
+static BOOL reducedQualities=NO,concurrentQualities=NO;
 static unsigned qualitySwitches;
 @interface IVSQuality : NSObject
 @property(nonatomic) NSInteger width,height;
@@ -106,8 +106,12 @@ static unsigned qualitySwitches;
 }
 - (NSArray *)qualities {
     NSMutableArray *result=[NSMutableArray array];
-    for(NSString *name in (reducedQualities?@[@"720p60"]:@[@"720p60",@"480p",@"audio_only"])) {
-        IVSQuality *q=[IVSQuality new];q.name=name;q.width=[name isEqual:@"audio_only"]?0:1280;q.height=[name isEqual:@"audio_only"]?0:720;[result addObject:q];[q release];
+    NSArray *names=concurrentQualities?@[@"720p60",@"480p",@"360p",@"160p",@"audio_only"]:
+        (reducedQualities?@[@"720p60"]:@[@"720p60",@"480p",@"audio_only"]);
+    for(NSString *name in names) {
+        IVSQuality *q=[IVSQuality new];q.name=name;
+        q.height=name.integerValue;q.width=q.height*16/9;
+        [result addObject:q];[q release];
     }return result;
 }
 - (void)setQuality:(IVSQuality *)quality adaptive:(BOOL)adaptive {
@@ -357,14 +361,65 @@ static void waitUntil(BOOL (^condition)(void),NSTimeInterval deadline,void (^com
                 [self record:@"audio_retirement_ordering" passed:firstPlaying&&nextPlaying&&oldDisposed&&mixing&&self->_playback.isMuted];
                 [self->_playback stop];[self waitRetired:^(BOOL restored){
                     [self record:@"teardown" passed:restored&&created==released&&[self->_results[@"teardown"] boolValue]];
-                    [self finish];
+                    [self record:@"vaft_lifetime" passed:validLeases&&leaseStarts>=requests&&leaseStarts==leaseEnds];
+                    [self concurrentPreviews];
                 }];
             });
         });
     });
 }
+- (void)concurrentPreviews {
+    concurrentQualities=YES;
+    [_playback release];_playback=[[SSNPlayback alloc] initWithChannel:@"synthetic_channel" preview:NO];
+    unsigned leasesAtStart=leaseStarts,endsAtStart=leaseEnds;
+    [_playback start];
+    waitPlaying(_playback,decodedEvents+1,NSProcessInfo.processInfo.systemUptime+10,^(BOOL primaryPlaying){
+        unsigned activations=activationCalls,retirements=audioRetirements;
+        UIView *primaryView=self->_playback.view;
+        SSNPlayback *preview=[[SSNPlayback alloc] initWithChannel:@"synthetic_channel" preview:YES];
+        preview.preferredQuality=@"480p";preview.previewQualityLimit=360;[preview start];
+        waitPlaying(preview,decodedEvents+1,NSProcessInfo.processInfo.systemUptime+10,^(BOOL secondaryPlaying){
+            AVAudioSession *audio=AVAudioSession.sharedInstance;
+            BOOL overlap=primaryPlaying&&secondaryPlaying&&self->_playback.phase==3&&!self->_playback.isMuted&&
+                preview.isMuted&&mutedBeforeLoad&&activationCalls==activations&&
+                [audio.category isEqual:AVAudioSessionCategoryPlayback]&&[audio.mode isEqual:AVAudioSessionModeMoviePlayback]&&
+                self->_playback.view==primaryView;
+            BOOL capped=[preview.effectiveQuality isEqual:@"360p"]&&[preview.preferredQuality isEqual:@"480p"];
+            preview.previewQualityLimit=160;
+            BOOL degraded=[preview.effectiveQuality isEqual:@"160p"]&&[preview.preferredQuality isEqual:@"480p"]&&
+                [self->_playback.effectiveQuality isEqual:@"auto"];
+            [preview stop];[preview release];self->_expectedRetirements++;
+            waitUntil(^BOOL{return audioRetirements>retirements&&created==released+1;},NSProcessInfo.processInfo.systemUptime+5,^(BOOL disposed){
+                BOOL unchanged=disposed&&self->_playback.phase==3&&!self->_playback.isMuted&&activationCalls==activations&&
+                    [audio.category isEqual:AVAudioSessionCategoryPlayback]&&[audio.mode isEqual:AVAudioSessionModeMoviePlayback]&&
+                    self->_playback.view==primaryView&&leaseStarts==leasesAtStart+1&&leaseEnds==endsAtStart;
+                [self record:@"concurrent_preview_audio" passed:overlap&&unchanged];
+                [self record:@"concurrent_preview_quality" passed:capped&&degraded];
+                SSNPlayback *next=[[SSNPlayback alloc] initWithChannel:@"synthetic_channel" preview:YES];
+                next.preferredQuality=@"480p";next.previewQualityLimit=360;[next start];
+                waitPlaying(next,decodedEvents+1,NSProcessInfo.processInfo.systemUptime+10,^(BOOL nextPlaying){
+                    unsigned beforeCreated=created,beforeRequests=requests;
+                    UIView *nextView=next.view;
+                    [self->_playback stop];self->_expectedRetirements++;
+                    BOOL retired=self->_playback.phase==0;
+                    BOOL promoted=[next enterTheatre];next.muted=NO;
+                    [self record:@"concurrent_preview_takeover" passed:nextPlaying&&retired&&promoted&&!next.isMuted&&
+                        next.view==nextView&&next.phase==3&&created==beforeCreated&&requests==beforeRequests&&
+                        [next.effectiveQuality isEqual:@"480p"]&&[audio.category isEqual:AVAudioSessionCategoryPlayback]&&
+                        leaseStarts==leasesAtStart+1&&leaseEnds==endsAtStart];
+                    [next stop];[next release];
+                    [self waitRetired:^(BOOL restored){
+                        [self record:@"concurrent_preview_takeover" passed:restored&&[self->_results[@"concurrent_preview_takeover"] boolValue]];
+                        [self record:@"vaft_lifetime" passed:[self->_results[@"vaft_lifetime"] boolValue]&&
+                            validLeases&&leaseStarts==leaseEnds&&leaseStarts==leasesAtStart+1&&leaseEnds==endsAtStart+1];
+                        [self finish];
+                    }];
+                });
+            });
+        });
+    });
+}
 - (void)finish {
-    [self record:@"vaft_lifetime" passed:validLeases&&leaseStarts>=requests&&leaseStarts==leaseEnds];
     BOOL passed=YES;for(NSNumber *result in _results.allValues) passed=passed&&result.boolValue;
     _results[@"passed"]=@(passed);
     NSURL *documents=[NSFileManager.defaultManager URLsForDirectory:NSDocumentDirectory inDomains:NSUserDomainMask].firstObject;

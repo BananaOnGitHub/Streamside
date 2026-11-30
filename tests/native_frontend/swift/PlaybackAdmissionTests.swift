@@ -6,6 +6,7 @@ import Foundation
     static var creations = 0
     var qualities: [String] = []
     var preferredQuality = "auto"
+    var previewQualityLimit = 0
     var effectiveQuality: String { qualities.contains(preferredQuality) ? preferredQuality : "auto" }
     var phase = 0, errorCode = 0
     var videoAspectRatio = 16.0 / 9.0
@@ -135,6 +136,34 @@ import Foundation
         let replacement = presentation.item!.playback.native!
         presentation.validateAccount(NativeServiceState())
         precondition(presentation.item == nil && replacement.phase == 0)
+        // Browsing can run exactly one muted secondary while the docked
+        // primary remains live. Only Watch retires the old facade.
+        precondition(presentation.open(channel: channel, account: account, valid: { true }, prepare: { _ in }))
+        let primary = presentation.item!.playback
+        precondition(presentation.minimize() && presentation.previewPrimary === primary)
+        let secondary = TheatrePlayback(channel: second.username, preview: true)
+        secondary.updatePreviewBudget(primary: presentation.previewPrimary)
+        secondary.start()
+        precondition(primary.phase == 3 && !primary.muted && secondary.phase == 3 && secondary.muted &&
+                     secondary.native?.previewQualityLimit == 360)
+        primary.native!.phase = 4; primary.update()
+        secondary.updatePreviewBudget(primary: presentation.previewPrimary)
+        precondition(secondary.native?.previewQualityLimit == 160)
+        primary.native!.phase = 3; primary.update()
+        secondary.updatePreviewBudget(primary: presentation.previewPrimary)
+        precondition(secondary.native?.previewQualityLimit == 160, "Do not thrash preview quality on every buffering transition")
+        secondary.stop()
+        precondition(primary.phase == 3 && !primary.muted && presentation.item?.playback === primary)
+        let sameChannel = TheatrePlayback(channel: channel.username, preview: true); sameChannel.start()
+        precondition(presentation.open(channel: channel, account: account, shared: sameChannel, valid: { true }, prepare: { _ in fatalError("Same channel must retain primary") }))
+        precondition(presentation.item?.playback === primary && sameChannel.phase == 0 && primary.native?.starts == 1)
+        precondition(presentation.minimize())
+        let takeover = TheatrePlayback(channel: second.username, preview: true)
+        takeover.updatePreviewBudget(primary: presentation.previewPrimary); takeover.start()
+        precondition(presentation.open(channel: second, account: account, shared: takeover, valid: { true }, prepare: { _ in fatalError("Watch must use the prepared facade") }))
+        precondition(primary.phase == 0 && presentation.item?.playback === takeover &&
+                     takeover.native?.starts == 1 && takeover.native?.previewQualityLimit == 0 && !takeover.muted)
+        presentation.stop()
         let shared = TheatrePlayback(channel: channel.username, preview: true); shared.start()
         precondition(presentation.open(channel: channel, account: account, shared: shared, valid: { true }, prepare: { _ in fatalError("Shared Watch must not configure twice") }))
         precondition(presentation.item?.playback === shared && shared.native?.starts == 1 && !shared.muted)
@@ -164,6 +193,6 @@ import Foundation
         precondition(!presentation.minimize() && presentation.item?.playback.native?.starts == 0)
         presentation.cancelPendingConsent(); precondition(presentation.item == nil)
         print("INLINE_ADMISSION PASS: deferred media; one label request; discard-on-close; same-facade Watch; thumbnail choice before start; cancelled late result; rebound Close")
-        print("MINI_PLAYER_OWNERSHIP PASS: one facade, mode changes, same-channel reopen, replacement, account loss, shared Watch, pending consent and fade-before-retirement")
+        print("MINI_PLAYER_OWNERSHIP PASS: one primary, mode changes, concurrent muted preview budget, same-channel reopen, shared Watch takeover, account loss, pending consent and fade-before-retirement")
     }
 }

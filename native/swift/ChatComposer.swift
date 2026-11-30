@@ -55,17 +55,19 @@ struct ChatComposer: View {
     private func controls(text: String, tooLong: Bool) -> some View {
         let sendingMessage = sending != nil
         let showSend = sendingMessage || !text.isEmpty
-        return HStack(spacing: 8) {
-            TextField(available ? "Send a message" : "Chat is unavailable", text: $draft)
+        return HStack(alignment: .bottom, spacing: 8) {
+            TextField(available ? "Send a message" : "Chat is unavailable", text: $draft, axis: .vertical)
+                .lineLimit(1...3)
                 .focused(focus)
                 .textFieldStyle(.plain)
                 .submitLabel(.send)
                 .onSubmit { submit() }
                 .padding(.horizontal, 16)
+                .padding(.vertical, 10)
                 .frame(minHeight: 44)
                 .disabled(!available)
                 .accessibilityIdentifier("chat.message-input")
-                .modifier(ChatComposerSurface(shape: Capsule(), interactive: false))
+                .modifier(ChatComposerSurface(shape: RoundedRectangle(cornerRadius: 22, style: .continuous), interactive: false))
 
             if showSend {
                 Button(action: submit) {

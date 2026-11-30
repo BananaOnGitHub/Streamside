@@ -314,13 +314,21 @@ final class PlayerInputTests: XCTestCase {
             abs(chat.frame.minY - expandedTop) < 2
         }, object: nil)
         XCTAssertEqual(XCTWaiter.wait(for: [expanded], timeout: 5), .completed)
-        let input = app.textFields["chat.message-input"]
+        let multiline = app.textViews["chat.message-input"]
+        let singleLine = app.textFields["chat.message-input"]
+        let input = multiline.exists ? multiline : singleLine.exists ? singleLine : app.descendants(matching: .any)["chat.message-input"].firstMatch
         let send = app.buttons["chat.send"]
         XCTAssertTrue(input.isHittable)
         XCTAssertFalse(send.exists, "The send button starts out hidden")
+        let singleLineHeight = input.frame.height
+        let wrappedDraft = "Hello chat this is a longer fixture message that should wrap onto several lines while keeping the composer compact."
         input.tap()
-        input.typeText("Hello chat")
+        input.typeText(wrappedDraft)
         XCTAssertTrue(send.waitForExistence(timeout: 5))
+        let wrapped = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+            input.frame.height > singleLineHeight + 12 && input.frame.height <= singleLineHeight + 56
+        }, object: nil)
+        XCTAssertEqual(XCTWaiter.wait(for: [wrapped], timeout: 5), .completed, "Composer should grow to a bounded multiline field")
         XCTAssertEqual(toggle.value as? String, "Editing chat")
         let keyboard = app.keyboards.firstMatch
         let keyboardWasVisible = keyboard.exists
@@ -328,7 +336,7 @@ final class PlayerInputTests: XCTestCase {
         let dismissedKeyboard = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == %@", "Reading chat"), object: toggle)
         XCTAssertEqual(XCTWaiter.wait(for: [dismissedKeyboard], timeout: 5), .completed)
         if keyboardWasVisible { assertDismissed(keyboard) }
-        XCTAssertEqual(input.value as? String, "Hello chat", "Dismissal keeps the draft")
+        XCTAssertEqual(input.value as? String, wrappedDraft, "Dismissal keeps the complete wrapped draft")
         let buttonSize = send.frame.size
         send.press(forDuration: 0.6)
         let loading = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == %@", "Sending"), object: send)
@@ -467,6 +475,30 @@ final class PlayerInputTests: XCTestCase {
         }, object: nil)
         XCTAssertEqual(XCTWaiter.wait(for: [aboveBar], timeout: 5), .completed)
         let regular = mini.frame
+        // Push the actual nested UIKit browser while the primary keeps its
+        // original surface. Both the bottom bar and MiniPlayer stay mounted.
+        let profile = app.buttons["Open dock fixture profile"]
+        XCTAssertTrue(profile.isHittable); profile.tap()
+        let closeProfile = app.buttons["Close dock fixture profile"]
+        XCTAssertTrue(closeProfile.waitForExistence(timeout: 5))
+        let concurrent = app.staticTexts["Primary playing; secondary muted"]
+        XCTAssertTrue(concurrent.waitForExistence(timeout: 5))
+        XCTAssertTrue(mini.isHittable && followed.isHittable && stop.isHittable)
+        XCTAssertEqual(mini.frame.width, regular.width, accuracy: 2)
+        closeProfile.tap()
+        XCTAssertTrue(profile.waitForExistence(timeout: 5)); assertDismissed(closeProfile)
+        wait(ownership, label: "Starts: 1; same surface: yes")
+        // The anchored preview overlays the entire persistent stage (including
+        // the dock); its independent secondary is muted until explicit Watch.
+        let thumbnail = app.buttons["Preview dock fixture stream"]
+        XCTAssertTrue(thumbnail.isHittable); thumbnail.press(forDuration: 0.7)
+        XCTAssertTrue(concurrent.waitForExistence(timeout: 5))
+        let previewWatch = app.buttons["quicklook.watch"]
+        XCTAssertTrue(previewWatch.waitForExistence(timeout: 5))
+        app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.94)).tap()
+        assertDismissed(previewWatch)
+        XCTAssertTrue(mini.isHittable)
+        wait(ownership, label: "Starts: 1; same surface: yes")
         mini.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
         XCTAssertTrue(minimize.waitForExistence(timeout: 5)); assertDismissed(mini)
         wait(ownership, label: "Starts: 1; same surface: yes")
@@ -504,7 +536,7 @@ final class PlayerInputTests: XCTestCase {
         let retirement = app.staticTexts.matching(NSPredicate(format: "label == %@", "Stream retired")).firstMatch
         XCTAssertTrue(retirement.waitForExistence(timeout: 5))
         XCTAssertEqual(retirement.label, "Stream retired")
-        print("MINI_PLAYER_DOCK PASS: aligned keyboard-sized video, scrollable compact details and restored stacked header, live surface identity, expanded and compact tap targets, aspect ratio, scroll collapse and faded stop")
+        print("MINI_PLAYER_DOCK PASS: persistent profile and blurred Quick Look dock, concurrent muted preview, aligned keyboard-sized video, scrollable details, live surface identity, expanded and compact tap targets, aspect ratio, scroll collapse and faded stop")
     }
 
     func testMarkedContentConsent() {

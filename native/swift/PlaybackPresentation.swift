@@ -19,12 +19,18 @@ import Foundation
     private var valid: () -> Bool = { false }
     var changed: (PlaybackPresentationMode?) -> Void = { _ in }
     var canBrowse: Bool { item?.mode != .theatre }
+    var previewPrimary: TheatrePlayback? {
+        guard let item, item.mode == .docked, ![0, 6, 7].contains(item.playback.phase) else { return nil }
+        return item.playback
+    }
 
     func open(channel: FollowedChannel, account: StreamsideAccount?, shared: TheatrePlayback? = nil,
               valid: @escaping () -> Bool, prepare: (TheatrePlayback) -> Void) -> Bool {
         guard canBrowse, valid(), channel.isLive, channel.playbackAllowed else { return false }
-        if shared == nil, !dockClosing, let item, item.mode == .docked, item.channel.id == channel.id, item.account == account {
-            return expand()
+        if !dockClosing, let item, item.mode == .docked, item.channel.id == channel.id, item.account == account {
+            guard expand() else { return false }
+            if let shared, shared !== item.playback { shared.stop() }
+            return true
         }
         stop()
         let playback = shared ?? TheatrePlayback(channel: channel.username, localTest: channel.localTest)

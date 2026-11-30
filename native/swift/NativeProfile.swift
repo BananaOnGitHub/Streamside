@@ -17,16 +17,16 @@ import UIKit
     }
 }
 
-// One inline muted player. Tab changes retire it; Watch transfers the exact
-// facade only after the profile presentation has dismissed. Audio is promoted
-// by the existing theatre host, never by a profile or a dismissal animation.
+// One inline muted secondary player, independent of the dock. Tab changes
+// retire it; Watch transfers the exact facade after profile dismissal.
 @MainActor private final class ProfileMedia: ObservableObject {
     @Published private(set) var playback: TheatrePlayback?
     private var transferring = false
-    func start(channel: FollowedChannel, services: NativeServices, account: StreamsideAccount?, close: @escaping () -> Void) {
+    func start(channel: FollowedChannel, services: NativeServices, account: StreamsideAccount?, primary: TheatrePlayback?, close: @escaping () -> Void) {
         guard playback == nil else { return }
         let player = TheatrePlayback(channel: channel.username, preview: true, localTest: channel.localTest)
         player.setMuted(true)
+        player.updatePreviewBudget(primary: primary)
         player.bindContentOwner(valid: {
             SSNNavigationPermitted() && UIApplication.shared.applicationState == .active &&
             services.state.session == .authenticated && services.state.account == account
@@ -45,6 +45,7 @@ import UIKit
 private struct ProfileLivePreview: View {
     @ObservedObject var playback: TheatrePlayback
     let watch: () -> Void
+    let primary: () -> TheatrePlayback?
     var body: some View {
         VStack(spacing: 10) {
             Color.black.aspectRatio(16.0 / 9.0, contentMode: .fit).overlay {
@@ -67,6 +68,7 @@ private struct ProfileLivePreview: View {
             }
         }.task {
             while !Task.isCancelled {
+                playback.updatePreviewBudget(primary: primary())
                 playback.update()
                 do { try await Task.sleep(nanoseconds: 250_000_000) } catch { return }
             }
@@ -77,15 +79,22 @@ private struct ProfileLivePreview: View {
 private struct ProfileContent: View {
     @ObservedObject var services: NativeServices
     @StateObject var model: ChannelProfileModel
+    @ObservedObject var presentation: PlaybackPresentation
+    @ObservedObject var clearance: DockBrowsingClearance
+    let dockScroll: DockScrollController
     @StateObject private var media = ProfileMedia()
     let account: StreamsideAccount?
     let close: () -> Void
     let watch: (TheatrePlayback) -> Bool
     var body: some View {
         ChannelProfileView(model: model, images: services.images, clock: services.clock, close: close,
-                           onTabSettled: { if $0 == 0 { startMedia() } else { media.stop() } }) {
+                           onTabSettled: { if $0 == 0 { startMedia() } else { media.stop() } },
+                           bottomClearance: clearance.height, dockScroll: dockScroll,
+                           dockScrollEnabled: presentation.item?.mode == .docked && !presentation.dockClosing) {
             Group {
-                if let playback = media.playback { ProfileLivePreview(playback: playback) { media.watch(watch) } }
+                if let playback = media.playback {
+                    ProfileLivePreview(playback: playback, watch: { media.watch(watch) }, primary: { presentation.previewPrimary })
+                }
                 else { Color.black.aspectRatio(16.0 / 9.0, contentMode: .fit) }
             }
         }
@@ -99,12 +108,14 @@ private struct ProfileContent: View {
     private func startMedia() {
         guard model.channel.isLive, model.channel.playbackAllowed, services.state.session == .authenticated,
               services.state.account == account, UIApplication.shared.applicationState == .active else { return }
-        media.start(channel: model.channel, services: services, account: account, close: close)
+        media.start(channel: model.channel, services: services, account: account, primary: presentation.previewPrimary, close: close)
     }
 }
 
 @MainActor enum NativeProfile {
-    static func controller(channel: FollowedChannel, services: NativeServices, close: @escaping () -> Void,
+    static func controller(channel: FollowedChannel, services: NativeServices,
+                           presentation: PlaybackPresentation, clearance: DockBrowsingClearance, dockScroll: DockScrollController,
+                           close: @escaping () -> Void,
                            watch: @escaping (TheatrePlayback) -> Bool) -> UIViewController {
         let account = services.state.account
         let valid = {
@@ -113,6 +124,7 @@ private struct ProfileContent: View {
         }
         let model = ChannelProfileModel(channel: channel, backend: NativeProfileBackend(valid: valid), valid: valid,
             changed: { services.refreshPlayerInfo() }, rejected: { SSNProfileResponseRejected($0.rawValue) })
-        return UIHostingController(rootView: ProfileContent(services: services, model: model, account: account, close: close, watch: watch))
+        return UIHostingController(rootView: ProfileContent(services: services, model: model, presentation: presentation, clearance: clearance,
+            dockScroll: dockScroll, account: account, close: close, watch: watch))
     }
 }

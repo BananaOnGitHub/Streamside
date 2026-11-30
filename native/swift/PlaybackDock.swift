@@ -239,6 +239,42 @@ struct TheatreVideoSlot<Content: View>: View {
     }
 }
 
+// A single, stable UIKit navigation container hosted beneath the dock.
+// Clearance updates are published asynchronously to the separate SwiftUI roots
+// (feed and profile) rather than replacing their controllers or navigation state.
+@MainActor final class DockBrowsingClearance: ObservableObject {
+    @Published private(set) var height: CGFloat = 0
+    func update(_ height: CGFloat) {
+        guard self.height != height else { return }
+        self.height = height
+    }
+}
+
+@MainActor struct DockBrowsingNavigation: UIViewControllerRepresentable {
+    let controller: ProfileNavigationController
+    let clearance: DockBrowsingClearance
+    let reserved: CGFloat
+
+    func makeUIViewController(context: Context) -> ProfileNavigationController { controller }
+    func updateUIViewController(_ controller: ProfileNavigationController, context: Context) {
+        context.coordinator.update(clearance, reserved: reserved)
+    }
+    func makeCoordinator() -> Coordinator { Coordinator() }
+    @MainActor final class Coordinator {
+        private var pending: CGFloat?
+        func update(_ clearance: DockBrowsingClearance, reserved: CGFloat) {
+            // Coalesce updates to final layout, outside the representable pass.
+            if pending != nil { pending = reserved; return }
+            pending = reserved
+            DispatchQueue.main.async { [weak self, weak clearance] in
+                guard let self, let next = self.pending else { return }
+                self.pending = nil
+                clearance?.update(next)
+            }
+        }
+    }
+}
+
 // Preserve the scroll viewport behind the floating dock. An animated safe-area
 // inset can clip the entire list above the outgoing panel, even outside its frame.
 // Reserve clearance in the content instead, so the last channel remains reachable.
@@ -304,7 +340,7 @@ struct TheatreInfoStrip<Identity: View, Title: View, Status: View>: View {
 
 struct DockScrollObserver: ViewModifier {
     let enabled: Bool
-    let state: DockScrollController
+    let state: DockScrollController?
     // Used by the owned simulator fixture to observe actual scroll geometry.
     var sampleViewport: ((CGSize) -> Void)? = nil
     @State private var scrolling = false
@@ -322,13 +358,13 @@ struct DockScrollObserver: ViewModifier {
             } action: { old, new in
                 if enabled {
                     if scrolling || old.viewport != new.viewport { sampleViewport?(new.viewport) }
-                    if scrolling { state.update(from: old.offset, to: new.offset) }
+                    if scrolling { state?.update(from: old.offset, to: new.offset) }
                 }
             }
         } else {
             content.simultaneousGesture(DragGesture(minimumDistance: 24).onEnded { value in
                 if enabled, abs(value.translation.height) > abs(value.translation.width) {
-                    state.update(from: 100, to: 100 - value.translation.height)
+                    state?.update(from: 100, to: 100 - value.translation.height)
                 }
             })
         }

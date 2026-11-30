@@ -8,6 +8,7 @@ import UIKit
     let view = UIView()
     var qualities: [String] = []
     var preferredQuality = "auto"
+    var previewQualityLimit = 0
     var effectiveQuality: String { qualities.contains(preferredQuality) ? preferredQuality : "auto" }
     var phase = 0, errorCode = 0
     var videoAspectRatio = 16.0 / 9.0

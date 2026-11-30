@@ -70,10 +70,39 @@ static void reportPlayback(void) {
         if(atomic_load(&revision)!=writing) reportPlayback();
     });
 }
+// All AVAudioSession configuration is serialized on audioQueue(). Keep one
+// process-wide snapshot and one audible owner. Muted secondary players never
+// install Ambient over an already-audible stream or restore its audio session.
+@class SSNPlaybackAudio;
+static SSNPlaybackAudio *audibleLease;
+static NSUInteger previewLeases;
+static NSString *previousCategory,*previousMode,*installedCategory,*installedMode;
+static AVAudioSessionCategoryOptions previousOptions,installedOptions;
+
+static void captureAudioSession(void) {
+    AVAudioSession *audio=AVAudioSession.sharedInstance;
+    previousCategory=[audio.category copy];previousMode=[audio.mode copy];previousOptions=audio.categoryOptions;
+}
+static BOOL ownsAudioConfiguration(void) {
+    AVAudioSession *audio=AVAudioSession.sharedInstance;
+    return installedCategory&&same(audio.category,installedCategory)&&same(audio.mode,installedMode)&&audio.categoryOptions==installedOptions;
+}
+static BOOL installAudioCategory(BOOL preview) {
+    AVAudioSession *audio=AVAudioSession.sharedInstance;
+    NSString *category=preview?AVAudioSessionCategoryAmbient:AVAudioSessionCategoryPlayback;
+    NSString *mode=preview?AVAudioSessionModeDefault:AVAudioSessionModeMoviePlayback;
+    if(![audio setCategory:category mode:mode options:0 error:NULL]) return NO;
+    [installedCategory release];installedCategory=[audio.category copy];
+    [installedMode release];installedMode=[audio.mode copy];installedOptions=audio.categoryOptions;
+    return YES;
+}
+static void clearAudioSnapshot(void) {
+    [previousCategory release];previousCategory=nil;[previousMode release];previousMode=nil;
+    [installedCategory release];installedCategory=nil;[installedMode release];installedMode=nil;
+}
+
 @interface SSNPlaybackAudio : NSObject {
-    NSString *_previousCategory,*_previousMode,*_installedCategory,*_installedMode;
-    AVAudioSessionCategoryOptions _previousOptions,_installedOptions;
-    BOOL _configured;
+    BOOL _registered,_audible;
     atomic_bool _cancelled;
 }
 - (BOOL)configurePreview:(BOOL)preview;
@@ -92,35 +121,55 @@ static void reportPlayback(void) {
 }
 - (BOOL)installPreview:(BOOL)preview {
     if(atomic_load(&_cancelled)) return NO;
-    AVAudioSession *audio=AVAudioSession.sharedInstance;
-    if(!_configured) {
-        _previousCategory=[audio.category copy];_previousMode=[audio.mode copy];_previousOptions=audio.categoryOptions;
+    if(_registered&&(_audible||preview)) return YES;
+    if(!preview&&audibleLease&&audibleLease!=self) return NO;
+    BOOL first=!audibleLease&&!previewLeases;
+    if(first) captureAudioSession();
+    if(preview) {
+        _registered=YES;previewLeases++;
+        // Preview-only cold start retains the established external-audio policy.
+        // While any other lease is live, leave the session exactly as it is.
+        if(first&& !installAudioCategory(YES)) return NO;
+        return !atomic_load(&_cancelled);
     }
-    // Ambient inherently mixes. A silent preview never explicitly activates
-    // audio, including the first cold SDK initialization. Watch opts in later.
-    NSString *category=preview?AVAudioSessionCategoryAmbient:AVAudioSessionCategoryPlayback;
-    NSString *mode=preview?AVAudioSessionModeDefault:AVAudioSessionModeMoviePlayback;
-    if(![audio setCategory:category mode:mode options:0 error:NULL]) return NO;
-    _configured=YES;
-    [_installedCategory release];_installedCategory=[audio.category copy];
-    [_installedMode release];_installedMode=[audio.mode copy];_installedOptions=audio.categoryOptions;
-    if(atomic_load(&_cancelled)) return NO;
-    return preview||[audio setActive:YES error:NULL];
+    if(_registered) previewLeases--;
+    _registered=YES;_audible=YES;audibleLease=self;
+    if(!installAudioCategory(NO)||atomic_load(&_cancelled)) return NO;
+    return [AVAudioSession.sharedInstance setActive:YES error:NULL];
 }
 - (void)restore {
     NSTimeInterval began=NSProcessInfo.processInfo.systemUptime;
-    if(!_configured) { timedWork(4,began);return; }
+    if(!_registered) { timedWork(4,began);return; }
+    BOOL wasAudible=_audible;
+    _registered=NO;_audible=NO;
+    if(wasAudible) { if(audibleLease==self) audibleLease=nil; }
+    else if(previewLeases) previewLeases--;
     AVAudioSession *audio=AVAudioSession.sharedInstance;
-    if(same(audio.category,_installedCategory)&&same(audio.mode,_installedMode)&&audio.categoryOptions==_installedOptions) {
+    if(!audibleLease&&!previewLeases) {
+        if(ownsAudioConfiguration()) {
+            [audio setActive:NO withOptions:AVAudioSessionSetActiveOptionNotifyOthersOnDeactivation error:NULL];
+            [audio setCategory:previousCategory mode:previousMode options:previousOptions error:NULL];
+        }
+        clearAudioSnapshot();
+    } else if(wasAudible&&!audibleLease&&ownsAudioConfiguration()) {
+        // The last audible stream closed but a muted secondary is still open.
         [audio setActive:NO withOptions:AVAudioSessionSetActiveOptionNotifyOthersOnDeactivation error:NULL];
-        [audio setCategory:_previousCategory mode:_previousMode options:_previousOptions error:NULL];
+        (void)installAudioCategory(YES);
     }
-    _configured=NO;timedWork(4,began);
-}
-- (void)dealloc {
-    [_previousCategory release];[_previousMode release];[_installedCategory release];[_installedMode release];[super dealloc];
+    timedWork(4,began);
 }
 @end
+
+// Native playback lifetime is app-wide while a primary and secondary overlap.
+// Do not restart or retire the existing shared media service for a preview.
+static NSUInteger mediaOwners;
+static uint64_t mediaLease;
+static void acquireMedia(void) {
+    if(mediaOwners++==0) mediaLease=ssn_adblock_begin();
+}
+static void releaseMediaLease(void) {
+    if(mediaOwners&&--mediaOwners==0) { ssn_adblock_end(mediaLease);mediaLease=0; }
+}
 
 @interface SSNPlayback ()
 - (void)setPhase:(NSInteger)phase error:(NSInteger)code;
@@ -137,7 +186,8 @@ static void reportPlayback(void) {
     NSTimeInterval _nextLatencySample;
     SSNPlaybackAudio *_audio;
     NSUInteger _generation;
-    uint64_t _adblockLease;
+    BOOL _hasMediaLease;
+    NSInteger _previewQualityLimit;
     id _player,_promise,_requestAuth;
     NSTimer *_timer;
     NSInteger _phase,_errorCode;
@@ -155,6 +205,14 @@ static void reportPlayback(void) {
     [_preferredQuality release];_preferredQuality=[name copy];
     [self syncQualities];
 }
+- (NSInteger)previewQualityLimit { return _previewQualityLimit; }
+- (void)setPreviewQualityLimit:(NSInteger)limit {
+    NSAssert(NSThread.isMainThread,@"Preview quality belongs to the main thread");
+    limit=MAX(0,MIN(2160,limit));
+    if(_previewQualityLimit==limit) return;
+    _previewQualityLimit=limit;
+    [self syncQualities];
+}
 - (void)syncQualities {
     if(!_qualitySupported||!_qualityReady||!_player||!_opened||!_foreground||!ssn_playback_authorized()||auth()!=_requestAuth) return;
     id source=m0(_player,"qualities");
@@ -170,6 +228,18 @@ static void reportPlayback(void) {
     }
     if(![_qualities isEqual:names]) { [_qualities release];_qualities=[names copy]; }
     NSString *chosen=objects[self.preferredQuality]?self.preferredQuality:@"auto";
+    if(_preview&&_previewQualityLimit>0&&names.count) {
+        NSString *best=nil,*lowest=nil;
+        NSInteger bestHeight=0,lowestHeight=NSIntegerMax;
+        for(NSString *name in names) {
+            NSInteger height=((NSInteger(*)(id,SEL))objc_msgSend)(objects[name],ss("height"));
+            if(height<lowestHeight) { lowest=name;lowestHeight=height; }
+            if(height<=_previewQualityLimit&&height>bestHeight) { best=name;bestHeight=height; }
+        }
+        // Only choose advertised, video-bearing renditions. If Twitch offers
+        // none below the budget, pick its lowest rather than the source.
+        chosen=best?:lowest?:@"auto";
+    }
     if([chosen isEqual:_appliedQuality]) return;
     if([chosen isEqual:@"auto"]) v1(_player,"setQuality:",nil);
     else ((void(*)(id,SEL,id,BOOL))objc_msgSend)(_player,ss("setQuality:adaptive:"),objects[chosen],YES);
@@ -263,7 +333,7 @@ static void reportPlayback(void) {
     [self clearPausedFrame];[_pauseImageContext release];_pauseImageContext=nil;
     [_qualities release];_qualities=nil;
     [_appliedQuality release];_appliedQuality=nil;
-    ssn_adblock_end(_adblockLease);_adblockLease=0;
+    if(_hasMediaLease) { _hasMediaLease=NO;releaseMediaLease(); }
     if(_promise) { v0(_promise,"requestCancel");[_promise release];_promise=nil; }
     // Transfer the existing +1 to the serial queue as an unretained C pointer;
     // block copying must not add a final main-thread Objective-C release.
@@ -283,9 +353,8 @@ static void reportPlayback(void) {
             [(id)retired release];timedWork(2,began);ssn_playback_event(5);reportPlayback();
         }
     });
-    // Pause/detach already stopped the audible source. FIFO restoration is
-    // enqueued now, ahead of the next facade's audio setup; it never races a
-    // later owner or waits for a destructor that might need a main-queue turn.
+    // Pause/detach stopped this source. The serial lease release is ordered
+    // before later promotion/setup but leaves any other live owner untouched.
     if(audio) dispatch_async(audioQueue(),^{@autoreleasepool { [audio restore];reportPlayback(); }});
     [audio release];
     [self observeMute];[_requestAuth release];_requestAuth=nil;
@@ -307,7 +376,7 @@ static void reportPlayback(void) {
     NSCharacterSet *allowed=[NSCharacterSet characterSetWithCharactersInString:@"abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_"];
     if(!_channel.length||_channel.length>128||[_channel rangeOfCharacterFromSet:allowed.invertedSet].location!=NSNotFound) { [self fail:3];return; }
     _requestAuth=[auth() retain];
-    _adblockLease=ssn_adblock_begin();
+    acquireMedia();_hasMediaLease=YES;
     [self setPhase:1 error:0];_preparingAudio=YES;
     _deadline=NSProcessInfo.processInfo.systemUptime+30;
     if(!_timer) _timer=[[NSTimer scheduledTimerWithTimeInterval:0.25 target:self selector:@selector(tick:) userInfo:nil repeats:YES] retain];
@@ -349,6 +418,7 @@ static void reportPlayback(void) {
     // Upgrade the same queued audio lease in place, even while authorization
     // is pending, without creating another playback request or IVS player.
     if(![self configureTheatreAudio]) { [self fail:5];return NO; }
+    _previewQualityLimit=0;[self syncQualities];
     return YES;
 }
 - (void)loadValue:(NSDictionary *)value {

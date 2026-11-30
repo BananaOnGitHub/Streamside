@@ -34,6 +34,7 @@ private struct QuickLookContent: View {
     @ObservedObject var services: NativeServices
     let account: StreamsideAccount?
     let cancel: () -> Void
+    let primary: () -> TheatrePlayback?
     var body: some View {
         QuickLookPanel(width: width, detailsHeight: detailsHeight) {
             if let gate = playback.contentGate {
@@ -57,6 +58,7 @@ private struct QuickLookContent: View {
         .onChange(of: services.state.session) { if $0 != .authenticated { cancel() } }
         .task {
             while !Task.isCancelled {
+                playback.updatePreviewBudget(primary: primary())
                 playback.update()
                 if playback.error == 1 { cancel(); return }
                 do { try await Task.sleep(nanoseconds: 250_000_000) } catch { return }
@@ -68,10 +70,11 @@ private struct QuickLookContent: View {
 @MainActor
 enum NativeQuickLook {
     static func session(channel: FollowedChannel, services: NativeServices, source: UIView,
-                        claim: @escaping (UUID) -> Bool, release: @escaping (UUID) -> Void,
+                        primary: @escaping () -> TheatrePlayback?, claim: @escaping (UUID) -> Bool, release: @escaping (UUID) -> Void,
                         handoff: @escaping (TheatrePlayback) -> Bool, profile: @escaping () -> Bool) -> ContextPreviewSession {
         let playback = TheatrePlayback(channel: channel.username, preview: true, localTest: channel.localTest)
         playback.setMuted(true) // Intent precedes authorization and IVS load/play.
+        playback.updatePreviewBudget(primary: primary())
         let account = services.state.account
         weak var transaction: ContextPreviewSession?
         playback.bindContentOwner(valid: {
@@ -92,12 +95,12 @@ enum NativeQuickLook {
         let natural = measure.sizeThatFits(in: CGSize(width: width, height: 10000)).height
         let height = min(ceil(natural), maximumHeight - width * 9 / 16)
         let content = UIHostingController(rootView: QuickLookContent(width: width, detailsHeight: height,
-            details: details, playback: playback, services: services, account: account, cancel: { transaction?.cancel() }))
+            details: details, playback: playback, services: services, account: account, cancel: { transaction?.cancel() }, primary: primary))
         let preview = QuickLookController(content: content, size: CGSize(width: width, height: width * 9 / 16 + height))
         let session = ContextPreviewSession(controller: preview, claim: claim, release: release, valid: {
             UIApplication.shared.applicationState == .active && services.state.session == .authenticated &&
                 services.state.account == account && playback.native?.errorCode != 1
-        }, start: playback.start, stop: playback.stop, handoff: { handoff(playback) }, profile: profile)
+        }, start: { playback.updatePreviewBudget(primary: primary()); playback.start() }, stop: playback.stop, handoff: { handoff(playback) }, profile: profile)
         session.videoTapAvailability = playback.$contentGate.map { $0 == nil }.eraseToAnyPublisher()
         transaction = session
         return session

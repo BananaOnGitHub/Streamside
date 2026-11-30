@@ -11,6 +11,9 @@ final class TheatrePlayback: ObservableObject {
     @Published private(set) var effectiveQuality = "auto"
     private let channelName: String
     private let qualityPreferences: StreamQualityPreferences
+    private var previewIntent: Bool
+    private weak var budgetPrimary: TheatrePlayback?
+    private var previewHeight = 0
     private var requested = false
     private var cancelled = false
     private var contentValid: () -> Bool = { true }
@@ -38,7 +41,7 @@ final class TheatrePlayback: ObservableObject {
     @Published private(set) var aspectRatio = 16.0 / 9.0
     @Published private(set) var muted = false
     init(channel: String, preview: Bool = false, localTest: LocalTestStream? = nil, qualityDefaults: UserDefaults = .standard) {
-        self.localTest = localTest; channelName = channel
+        self.localTest = localTest; channelName = channel; previewIntent = preview
         qualityPreferences = StreamQualityPreferences(defaults: qualityDefaults)
         // Fail closed for a local origin even in builds where tools are disabled.
         native = localTest == nil ? SSNPlayback(channel: channel, preview: preview) : nil
@@ -54,10 +57,30 @@ final class TheatrePlayback: ObservableObject {
         qualityPreferences.save(name, for: channelName)
         update()
     }
+    // Protect the primary first. A concurrent preview starts at <=360p
+    // where available. Once the primary buffers, keep the secondary at the
+    // smallest practical rendition until that primary is gone (no oscillation).
+    func updatePreviewBudget(primary: TheatrePlayback?) {
+        guard previewIntent, !cancelled, let native else { return }
+        if budgetPrimary !== primary {
+            budgetPrimary = primary
+            previewHeight = primary == nil ? 0 : 360
+        }
+        if primary == nil { previewHeight = 0 }
+        else if primary?.phase == 4 { previewHeight = 160 }
+        if native.previewQualityLimit != previewHeight {
+            native.previewQualityLimit = previewHeight
+            update()
+        }
+    }
     func enterTheatre() {
         guard contentIsValid else { return }
         if localTest != nil { muted = true; return }
-        if native?.enterTheatre() == true { native?.isMuted = false }
+        if native?.enterTheatre() == true {
+            previewIntent = false; budgetPrimary = nil; previewHeight = 0
+            native?.previewQualityLimit = 0
+            native?.isMuted = false
+        }
         update()
     }
     func start() {

@@ -7,7 +7,10 @@ import UIKit
 public final class SSNSwiftUIHost: NSObject {
     private static var window: UIWindow?
     private static var services: NativeServices?
-    private static var nativeController: ProfileNavigationController?
+    private static var nativeController: NativeWindowController?
+    private static var browsingNavigation: ProfileNavigationController?
+    private static var browsingClearance: DockBrowsingClearance?
+    private static var dockScroll: DockScrollController?
     private static var authenticationRoot: UIViewController?
     private static var authenticationController: UINavigationController?
     private static var diagnosticsController: UIViewController?
@@ -15,7 +18,11 @@ public final class SSNSwiftUIHost: NSObject {
     private static var baseline = false
     private static var playbackPresentation: PlaybackPresentation?
     private static var previewID: UUID?
-    private static var profileController: UIViewController? { nativeController?.profile }
+    private static var profileController: UIViewController? { browsingNavigation?.profile }
+    private static var browsingUnobstructed: Bool {
+        nativeController?.presentedViewController == nil && browsingNavigation?.presentedViewController == nil &&
+            browsingNavigation?.topViewController?.presentedViewController == nil
+    }
 
     @objc public static func rootOwner() -> Int {
         guard let window else { return 0 }
@@ -39,8 +46,13 @@ public final class SSNSwiftUIHost: NSObject {
             retainAuthenticationRoot(window.rootViewController)
             let presentation = PlaybackPresentation()
             playbackPresentation = presentation
-            let shell = UIHostingController(rootView: StreamsideShell(services: services, presentation: presentation))
-            let controller = ProfileNavigationController(root: shell)
+            let clearance = DockBrowsingClearance()
+            let scroll = DockScrollController()
+            let feed = UIHostingController(rootView: FollowedStreamsScreen(services: services, presentation: presentation, clearance: clearance, dockScroll: scroll))
+            let navigation = ProfileNavigationController(root: feed)
+            browsingNavigation = navigation; browsingClearance = clearance; dockScroll = scroll
+            let controller = NativeWindowController(rootView: StreamsideShell(services: services, presentation: presentation,
+                dockScroll: scroll, clearance: clearance, navigation: navigation))
             presentation.changed = { [weak controller] mode in controller?.setTheatrePresented(mode == .theatre) }
             nativeController = controller
             if !SSNInstallWindowOwnership(window, controller) {
@@ -84,13 +96,12 @@ public final class SSNSwiftUIHost: NSObject {
               SSNNavigationPermitted(), rootOwner() == 1, channel.isLive, channel.playbackAllowed,
               let services, services.state.session == .authenticated,
               playbackPresentation?.canBrowse == true, profileController == nil, previewID == nil,
-              nativeController?.presentedViewController == nil else { return nil }
-        return NativeQuickLook.session(channel: channel, services: services, source: source, claim: { id in
+              browsingUnobstructed else { return nil }
+        return NativeQuickLook.session(channel: channel, services: services, source: source, primary: { playbackPresentation?.previewPrimary }, claim: { id in
             guard SSNNavigationPermitted(), rootOwner() == 1, previewID == nil,
                   playbackPresentation?.canBrowse == true, profileController == nil, services.state.session == .authenticated else { return false }
-            // Only relinquish a minimized stream on committed preview display,
-            // not on a cancelled thumbnail hold. Never overlap audio leases.
-            playbackPresentation?.stop()
+            // The dock remains the primary; the secondary stays muted until
+            // Watch completes and explicitly replaces the primary.
             previewID = id; return true
         }, release: { id in if previewID == id { previewID = nil } }, handoff: { playback in
             beginPlayback(channel, sharedPlayback: playback)
@@ -102,7 +113,7 @@ public final class SSNSwiftUIHost: NSObject {
               SSNNavigationPermitted(), rootOwner() == 1,
               channel.isLive, channel.playbackAllowed,
               let services, services.state.session == .authenticated,
-              let root = nativeController, root.presentedViewController == nil,
+              browsingUnobstructed,
               playbackPresentation?.canBrowse == true, profileController == nil, previewID == nil else { return false }
         guard let presentation = playbackPresentation else { return false }
         let account = services.state.account
@@ -115,10 +126,12 @@ public final class SSNSwiftUIHost: NSObject {
     static func beginProfile(_ channel: FollowedChannel) -> Bool {
         guard SSNNavigationPermitted(), rootOwner() == 1, let services,
               services.state.session == .authenticated, !channel.channelID.isEmpty,
-              let root = nativeController, root.presentedViewController == nil,
-              playbackPresentation?.canBrowse == true, profileController == nil, previewID == nil else { return false }
+              browsingUnobstructed, let root = browsingNavigation, let clearance = browsingClearance,
+              let scroll = dockScroll, let presentation = playbackPresentation,
+              presentation.canBrowse, profileController == nil, previewID == nil else { return false }
         let account = services.state.account
-        let controller = NativeProfile.controller(channel: channel, services: services, close: { [weak root] in
+        let controller = NativeProfile.controller(channel: channel, services: services,
+            presentation: presentation, clearance: clearance, dockScroll: scroll, close: { [weak root] in
             root?.closeProfile()
         }, watch: { [weak root] playback in
             guard let root, SSNNavigationPermitted(), rootOwner() == 1,
@@ -128,15 +141,31 @@ public final class SSNSwiftUIHost: NSObject {
             }
         })
         guard root.transitionCoordinator == nil else { return false }
-        playbackPresentation?.stop()
         return root.openProfile(controller)
     }
-    // Profiles still own their muted inline preview. Retire the audible
-    // playback before showing a profile rather than contend for audio leases.
     static func profileFromTheatre(_ channel: FollowedChannel) {
-        guard playbackPresentation?.item?.mode == .theatre else { return }
-        playbackPresentation?.stop()
+        guard playbackPresentation?.minimize() == true else { return }
         _ = beginProfile(channel)
+    }
+
+    static func expandDock() {
+        guard browsingUnobstructed, previewID == nil, let presentation = playbackPresentation,
+              let item = presentation.item, item.mode == .docked, !presentation.dockClosing else { return }
+        let expand = {
+            if presentation.item?.id == item.id { _ = presentation.expand() }
+        }
+        // Retire any inline profile preview before opening the theatre. The
+        // audible dock itself stays owned and playing through the native pop.
+        if let navigation = browsingNavigation, navigation.profile != nil {
+            _ = navigation.closeProfile(completion: expand)
+        } else { expand() }
+    }
+
+    static func showFollowed() {
+        guard browsingUnobstructed, previewID == nil, let scroll = dockScroll,
+              playbackPresentation?.dockClosing != true else { return }
+        if scroll.compact { scroll.expand() }
+        else if let navigation = browsingNavigation, navigation.profile != nil { _ = navigation.closeProfile() }
     }
 
     public static func beginSignIn() -> Bool {
@@ -202,5 +231,23 @@ public final class SSNSwiftUIHost: NSObject {
         guard !presenter.isBeingPresented, !presenter.isBeingDismissed else { return }
         Self.services?.reloadSnapshot()
         presenter.present(controller, animated: true)
+    }
+}
+
+// The UIKit window owner contains the persistent stage. Profile transitions
+// run on its child navigation controller, below the media and bottom bar.
+@MainActor private final class NativeWindowController: UIHostingController<StreamsideShell> {
+    private var theatrePresented = false
+    override var supportedInterfaceOrientations: UIInterfaceOrientationMask {
+        theatrePresented ? .portrait : super.supportedInterfaceOrientations
+    }
+    override var preferredInterfaceOrientationForPresentation: UIInterfaceOrientation {
+        theatrePresented ? .portrait : super.preferredInterfaceOrientationForPresentation
+    }
+    func setTheatrePresented(_ value: Bool) {
+        guard theatrePresented != value else { return }
+        theatrePresented = value
+        setNeedsUpdateOfSupportedInterfaceOrientations()
+        if value { viewIfLoaded?.window?.windowScene?.requestGeometryUpdate(.iOS(interfaceOrientations: .portrait)) }
     }
 }

@@ -2,21 +2,25 @@ import SwiftUI
 import UIKit
 import Combine
 
+// The media stage owns the entire browsing navigation container, rather than
+// living inside its first screen. A UIKit profile push cannot replace the dock.
 struct StreamsideShell: View {
     @ObservedObject var services: NativeServices
     @ObservedObject var presentation: PlaybackPresentation
-    @State private var settings = false
-    @State private var diagnostics = false
-    @StateObject private var dockScroll = DockScrollController()
+    @ObservedObject var dockScroll: DockScrollController
+    let clearance: DockBrowsingClearance
+    let navigation: ProfileNavigationController
 
     var body: some View {
         let itemID = presentation.item?.id
         PlaybackDockScene(mode: presentation.item?.mode, aspectRatio: presentation.aspectRatio,
                           showBar: services.state.session == .authenticated,
-                          compact: dockScroll.compact, closing: presentation.dockClosing, showTabs: { if !presentation.dockClosing { dockScroll.expand() } },
-                          expand: { _ = presentation.expand() }, stop: { _ = presentation.requestDockStop() },
+                          compact: dockScroll.compact, closing: presentation.dockClosing,
+                          showTabs: { SSNSwiftUIHost.showFollowed() },
+                          expand: { SSNSwiftUIHost.expandDock() }, stop: { _ = presentation.requestDockStop() },
                           finishStop: { if let itemID { presentation.finishDockStop(id: itemID) } }) { reserved in
-            NavigationStack { followList(reserved: reserved) }
+            DockBrowsingNavigation(controller: navigation, clearance: clearance, reserved: reserved)
+                .ignoresSafeArea()
         } video: {
             if let item = presentation.item { PlaybackMedia(playback: item.playback).id(item.id) }
         } theatre: { videoSize, width in
@@ -33,6 +37,17 @@ struct StreamsideShell: View {
             presentation.cancelPendingConsent()
         }
     }
+}
+
+struct FollowedStreamsScreen: View {
+    @ObservedObject var services: NativeServices
+    @ObservedObject var presentation: PlaybackPresentation
+    @ObservedObject var clearance: DockBrowsingClearance
+    let dockScroll: DockScrollController
+    @State private var settings = false
+    @State private var diagnostics = false
+
+    var body: some View { NavigationStack { followList(reserved: clearance.height) } }
 
     private func followList(reserved: CGFloat) -> some View {
         List {

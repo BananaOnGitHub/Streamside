@@ -480,7 +480,7 @@ private struct ChatReadingFixture: View {
                                  requestAvatars: { _ in }, dismissKeyboard: { composerFocused = false },
                                  catalogue: Self.fixtureCatalogue(), artwork: displayedArtwork, artworkActive: true)
             ChatComposer(available: true, focus: $composerFocused) { text in
-                guard text == "Hello chat" else { return .rejected }
+                guard text == "Hello chat this is a longer fixture message that should wrap onto several lines while keeping the composer compact." else { return .rejected }
                 deliveryPending = true
                 // Hold the synthetic server reply until the test has inspected
                 // the sending state, so CI timing does not hide that state.

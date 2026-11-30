@@ -3,7 +3,8 @@ NS_ASSUME_NONNULL_BEGIN
 /* Owned facade; no donor SDK header, token or playback URL reaches SwiftUI. */
 @interface SSNPlayback : NSObject
 - (instancetype)initWithChannel:(NSString *)channel NS_SWIFT_NAME(init(channel:));
-/* Preview is always muted, uses Ambient mixing without explicit activation,
+/* Preview is always muted, shares an existing theatre audio session or uses
+ * Ambient mixing without explicit activation,
  * and retires SDK/audio resources asynchronously. Promotion is
  * explicit and happens only after theatre presentation; it retains the player.
  * Before start, promotion changes intent only; no SDK/audio work is performed. */
@@ -27,6 +28,8 @@ NS_ASSUME_NONNULL_BEGIN
 @property(nonatomic,readonly) NSArray<NSString *> *qualities;
 @property(nonatomic,copy) NSString *preferredQuality;
 @property(nonatomic,readonly) NSString *effectiveQuality;
+/* Temporary preview-only ceiling in vertical pixels, zero for normal quality. */
+@property(nonatomic) NSInteger previewQualityLimit;
 - (void)start;
 - (void)stop;
 @end

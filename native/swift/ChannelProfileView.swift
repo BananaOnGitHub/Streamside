@@ -7,6 +7,9 @@ struct ChannelProfileView<Video: View>: View {
     let clock: StreamClock
     let close: () -> Void
     var onTabSettled: (Int) -> Void = { _ in }
+    var bottomClearance: CGFloat = 0
+    var dockScroll: DockScrollController? = nil
+    var dockScrollEnabled = false
     let video: () -> Video
     @AppStorage(ProfileAccent.sourceKey) private var storedAccent = ProfileAccentSource.banner.rawValue
     @AppStorage(ProfileAccent.manualKey) private var manualAccent = ProfileAccent.defaultManual
@@ -56,8 +59,10 @@ struct ChannelProfileView<Video: View>: View {
                         pages(width: max(1, geometry.size.width - 40), previewSize: previewSize)
                     }.padding(.horizontal, 20)
                         .frame(width: geometry.size.width, alignment: .leading)
-                }.frame(width: geometry.size.width, alignment: .leading).padding(.bottom, 24)
-            }.ignoresSafeArea(edges: .top)
+                }.frame(width: geometry.size.width, alignment: .leading).padding(.bottom, 24 + bottomClearance)
+            }
+                .modifier(DockScrollObserver(enabled: dockScrollEnabled, state: dockScroll))
+                .ignoresSafeArea(edges: .top)
                 .background {
                     ProfileTabSwipe(exclusions: swipeExclusions) { event in
                         trackTabSwipe(event, width: max(1, geometry.size.width - 40))

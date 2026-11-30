@@ -1,25 +1,11 @@
 import UIKit
 
-// The window owner stays mounted while UIKit pushes and pops a SwiftUI profile.
+// Browsing navigation remains mounted beneath the root-owned player and bar.
+// UIKit still owns profile pushes and interactive pops.
 @MainActor final class ProfileNavigationController: UINavigationController, UINavigationControllerDelegate, UIGestureRecognizerDelegate {
     private(set) var profile: UIViewController?
     private var closing = false
     private var afterPop: (() -> Void)?
-    private var theatrePresented = false
-
-    override var supportedInterfaceOrientations: UIInterfaceOrientationMask {
-        theatrePresented ? .portrait : super.supportedInterfaceOrientations
-    }
-    override var preferredInterfaceOrientationForPresentation: UIInterfaceOrientation {
-        theatrePresented ? .portrait : super.preferredInterfaceOrientationForPresentation
-    }
-    func setTheatrePresented(_ value: Bool) {
-        guard theatrePresented != value else { return }
-        theatrePresented = value
-        setNeedsUpdateOfSupportedInterfaceOrientations()
-        if value { viewIfLoaded?.window?.windowScene?.requestGeometryUpdate(.iOS(interfaceOrientations: .portrait)) }
-    }
-
     init(root: UIViewController) {
         super.init(rootViewController: root)
         delegate = self

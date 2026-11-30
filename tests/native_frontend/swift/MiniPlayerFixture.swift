@@ -6,6 +6,8 @@ import UIKit
 @MainActor struct MiniPlayerFixture: View {
     @StateObject private var presentation = PlaybackPresentation()
     @StateObject private var scroll = DockScrollController()
+    @StateObject private var clearance = DockBrowsingClearance()
+    @State private var navigation: ProfileNavigationController?
     @State private var parentID: ObjectIdentifier?
     @State private var sameSurface = true
     @State private var retired = false
@@ -30,26 +32,15 @@ import UIKit
         GeometryReader { viewport in
             PlaybackDockScene(mode: presentation.item?.mode, aspectRatio: presentation.aspectRatio, showBar: true,
                               compact: scroll.compact, closing: presentation.dockClosing, showTabs: { if !presentation.dockClosing { scroll.expand() } },
-                              expand: { _ = presentation.expand() }, stop: { _ = presentation.requestDockStop() },
+                              expand: {
+                                  if let navigation, navigation.profile != nil {
+                                      _ = navigation.closeProfile { _ = presentation.expand() }
+                                  } else { _ = presentation.expand() }
+                              }, stop: { _ = presentation.requestDockStop() },
                               finishStop: { if let itemID { finishStop(id: itemID) } }) { reserved in
-                NavigationStack {
-                    List {
-                        Button("Open fixture stream", action: open).accessibilityIdentifier("dock.fixture.open")
-                        ForEach(1...42, id: \.self) { index in Text("Fixture followed channel \(index)").frame(height: 44) }
-                        if reserved > 0 { DockFeedClearance(height: reserved) }
-                    }
-                    .listStyle(.plain)
-                    .safeAreaInset(edge: .top, spacing: 0) {
-                        VStack(spacing: 2) {
-                            Text(ownership).accessibilityIdentifier("dock.fixture.ownership")
-                            Text(sampledViewport == nil ? "Viewport not sampled" : viewportUnchanged ? "Viewport unchanged" : "Viewport changed")
-                                .accessibilityIdentifier("dock.fixture.feed-viewport")
-                        }.font(.caption).padding(6).frame(maxWidth: .infinity)
-                            .background(Color(uiColor: .systemBackground))
-                    }
-                    .modifier(DockScrollObserver(enabled: presentation.item?.mode == .docked && !presentation.dockClosing, state: scroll,
-                                                 sampleViewport: observeViewport))
-                    .navigationTitle("Followed Streams").navigationBarTitleDisplayMode(.inline)
+                if let navigation {
+                    DockBrowsingNavigation(controller: navigation, clearance: clearance, reserved: reserved)
+                        .ignoresSafeArea()
                 }
             } video: {
                 if let item = presentation.item, let native = item.playback.native {
@@ -109,6 +100,7 @@ import UIKit
             // Exercise the same short viewport even on hosted simulators with a
             // connected hardware keyboard. A real software keyboard can reduce it further.
             .frame(height: composerFocused ? min(viewport.size.height, 420) : viewport.size.height)
+            .onAppear { installNavigation() }
             .onChange(of: presentation.item?.mode) { _ in
                 scroll.expand(); composerFocused = false
                 sampledViewport = nil; viewportUnchanged = true
@@ -119,6 +111,40 @@ import UIKit
                 }
             }
         }
+    }
+    private func installNavigation() {
+        guard navigation == nil else { return }
+        let feed = UIHostingController(rootView: DockFixtureFeed(presentation: presentation, clearance: clearance, scroll: scroll,
+            sameSurface: $sameSurface, surfaceAttached: $surfaceAttached, retired: $retired,
+            sampledViewport: $sampledViewport, viewportUnchanged: $viewportUnchanged,
+            open: open, openProfile: openProfile, preview: preview, observeViewport: observeViewport))
+        navigation = ProfileNavigationController(root: feed)
+    }
+    private func openProfile() {
+        guard let navigation else { return }
+        let profile = UIHostingController(rootView: DockFixtureProfile(presentation: presentation, close: { [weak navigation] in
+            navigation?.closeProfile()
+        }))
+        _ = navigation.openProfile(profile)
+    }
+    private func preview(_ source: UIView) -> ContextPreviewSession? {
+        guard let primary = presentation.previewPrimary, let sourceWindow = source.window else { return nil }
+        let secondary = TheatrePlayback(channel: "fixture_preview", preview: true)
+        secondary.native?.view.backgroundColor = .systemIndigo
+        secondary.updatePreviewBudget(primary: primary)
+        let width = min(330, sourceWindow.bounds.width - 32)
+        let content = UIHostingController(rootView: QuickLookPanel(width: width, detailsHeight: 110) {
+            if let native = secondary.native { PassivePlayerSurface(surface: native.view) }
+        } details: {
+            DockFixtureOverlap(primary: primary, secondary: secondary)
+        })
+        let controller = QuickLookController(content: content, size: CGSize(width: width, height: width * 9 / 16 + 110))
+        return ContextPreviewSession(controller: controller, claim: { _ in true }, release: { _ in }, valid: { true },
+            start: secondary.start, stop: secondary.stop, handoff: {
+                var channel = FollowedChannel(username: "fixture_preview", displayName: "Fixture preview")
+                channel.isLive = true
+                return presentation.open(channel: channel, account: account, shared: secondary, valid: { true }, prepare: { _ in })
+            })
     }
     private func observeViewport(_ sample: CGSize) {
         guard sample.height > 0 else { return }
@@ -139,5 +165,84 @@ import UIKit
     private func finishStop(id: UUID) {
         let player = presentation.item?.playback.native
         presentation.finishDockStop(id: id); retired = player?.phase == 0 && closingBeforeRetirement
+    }
+}
+
+// Exercise the same nested UIKit navigation and shared clearance as the app.
+@MainActor private struct DockFixtureFeed: View {
+    @ObservedObject var presentation: PlaybackPresentation
+    @ObservedObject var clearance: DockBrowsingClearance
+    let scroll: DockScrollController
+    @Binding var sameSurface: Bool
+    @Binding var surfaceAttached: Bool
+    @Binding var retired: Bool
+    @Binding var sampledViewport: CGSize?
+    @Binding var viewportUnchanged: Bool
+    let open: () -> Void
+    let openProfile: () -> Void
+    let preview: (UIView) -> ContextPreviewSession?
+    let observeViewport: (CGSize) -> Void
+    private var ownership: String {
+        guard let native = presentation.item?.playback.native else { return retired ? "Stream retired" : "Idle" }
+        return "Starts: \(native.startCount); same surface: \(sameSurface && surfaceAttached ? "yes" : "no")"
+    }
+    var body: some View {
+        NavigationStack {
+            List {
+                Button("Open fixture stream", action: open).accessibilityIdentifier("dock.fixture.open")
+                Button("Open dock fixture profile", action: openProfile)
+                ThumbnailActions(image: nil, label: "Preview dock fixture stream", open: {}, preview: preview)
+                    .frame(width: 150, height: 84)
+                ForEach(1...42, id: \.self) { index in Text("Fixture followed channel \(index)").frame(height: 44) }
+                if clearance.height > 0 { DockFeedClearance(height: clearance.height) }
+            }
+            .listStyle(.plain)
+            .safeAreaInset(edge: .top, spacing: 0) {
+                VStack(spacing: 2) {
+                    Text(ownership).accessibilityIdentifier("dock.fixture.ownership")
+                    Text(sampledViewport == nil ? "Viewport not sampled" : viewportUnchanged ? "Viewport unchanged" : "Viewport changed")
+                        .accessibilityIdentifier("dock.fixture.feed-viewport")
+                }.font(.caption).padding(6).frame(maxWidth: .infinity)
+                    .background(Color(uiColor: .systemBackground))
+            }
+            .modifier(DockScrollObserver(enabled: presentation.item?.mode == .docked && !presentation.dockClosing, state: scroll,
+                                         sampleViewport: observeViewport))
+            .navigationTitle("Followed Streams").navigationBarTitleDisplayMode(.inline)
+        }
+    }
+}
+
+@MainActor private struct DockFixtureProfile: View {
+    @ObservedObject var presentation: PlaybackPresentation
+    @StateObject private var secondary = TheatrePlayback(channel: "fixture_profile", preview: true)
+    let close: () -> Void
+    var body: some View {
+        VStack(spacing: 14) {
+            Button("Close dock fixture profile", action: close)
+            if let primary = presentation.previewPrimary {
+                DockFixtureOverlap(primary: primary, secondary: secondary)
+            }
+            if let native = secondary.native {
+                PassivePlayerSurface(surface: native.view).frame(width: 170, height: 96)
+            }
+            Spacer()
+        }
+        .padding()
+        .onAppear {
+            secondary.native?.view.backgroundColor = .systemPurple
+            secondary.updatePreviewBudget(primary: presentation.previewPrimary)
+            secondary.start()
+        }
+        .onDisappear { secondary.stop() }
+    }
+}
+
+@MainActor private struct DockFixtureOverlap: View {
+    @ObservedObject var primary: TheatrePlayback
+    @ObservedObject var secondary: TheatrePlayback
+    var body: some View {
+        Text(primary.phase == 3 && !primary.muted && primary.native?.startCount == 1 &&
+             primary.native?.view.window != nil && secondary.phase == 3 && secondary.muted &&
+             secondary.native?.previewQualityLimit == 360 ? "Primary playing; secondary muted" : "Concurrent playback unavailable")
     }
 }

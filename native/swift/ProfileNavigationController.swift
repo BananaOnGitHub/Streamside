@@ -14,6 +14,7 @@ import UIKit
         theatreCovered = covered
         viewIfLoaded?.isUserInteractionEnabled = !covered
         viewIfLoaded?.accessibilityElementsHidden = covered
+        synchronizeBackGesture()
     }
     private var closing = false
     private var afterPop: (() -> Void)?
@@ -27,9 +28,25 @@ import UIKit
 
     override func viewDidLoad() {
         super.viewDidLoad()
-        interactivePopGestureRecognizer?.delegate = self
         view.isUserInteractionEnabled = !theatreCovered
         view.accessibilityElementsHidden = theatreCovered
+        synchronizeBackGesture()
+    }
+
+    private func synchronizeBackGesture() {
+        guard isViewLoaded else { return }
+        // On iOS 26 UIKit also installs a content-wide back pan. The
+        // profile already owns interior horizontal gestures for Home/About
+        // and social links; preserve only the standard edge-driven pop.
+        if #available(iOS 26.0, *) {
+            interactiveContentPopGestureRecognizer?.isEnabled = false
+        }
+        guard let edge = interactivePopGestureRecognizer else { return }
+        if edge.delegate !== self { edge.delegate = self }
+        // A hidden navigation bar can leave UIKit's edge recognizer disabled
+        // following stack changes. Reconcile its state from our actual owner.
+        let enabled = profile != nil && topViewController === profile && !closing && !theatreCovered
+        if edge.isEnabled != enabled { edge.isEnabled = enabled }
     }
 
     func openProfile(_ controller: UIViewController, identity: String? = nil) -> Bool {
@@ -44,6 +61,9 @@ import UIKit
         guard let profile, !closing else { return false }
         closing = true
         afterPop = completion
+        // Do not begin another back gesture during a requested close. If an
+        // interaction is already in flight, let didShow reconcile its result.
+        if transitionCoordinator == nil { synchronizeBackGesture() }
         if transitionCoordinator == nil, topViewController === profile {
             popViewController(animated: true)
         }
@@ -55,7 +75,26 @@ import UIKit
         return profileIsSettled && presentedViewController == nil
     }
 
+    func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer,
+                           shouldBeRequiredToFailBy otherGestureRecognizer: UIGestureRecognizer) -> Bool {
+        // Competing profile pans (including the vertical SwiftUI scroll view)
+        // wait for a leading-edge gesture to fail. Away from the edge this
+        // fails immediately, leaving ordinary scrolls and tab swipes intact.
+        guard gestureRecognizer === interactivePopGestureRecognizer,
+              otherGestureRecognizer is UIPanGestureRecognizer,
+              let host = profile?.viewIfLoaded, let target = otherGestureRecognizer.view else { return false }
+        return target === host || target.isDescendant(of: host)
+    }
+
     func navigationController(_ navigationController: UINavigationController, didShow viewController: UIViewController, animated: Bool) {
+        defer {
+            synchronizeBackGesture()
+            // Reconcile again after UIKit completes its own didShow processing.
+            DispatchQueue.main.async { [weak self] in
+                guard let self, self.transitionCoordinator == nil else { return }
+                self.synchronizeBackGesture()
+            }
+        }
         guard let profile else { return }
         if viewController === profile {
             // A close can arrive during a push or a cancelled edge swipe.

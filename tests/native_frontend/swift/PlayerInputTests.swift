@@ -157,6 +157,7 @@ final class PlayerInputTests: XCTestCase {
         // its push. The production navigation owner must admit back gestures.
         let ready = app.staticTexts["profile.navigation-ready"]
         XCTAssertTrue(ready.waitForExistence(timeout: 10), "The native profile push must settle")
+        XCTAssertEqual(ready.value as? String, "Native edge ready", "Native edge back recognizer must be enabled, with interior pop disabled")
         let biography = app.staticTexts["Fixture biography"]
         XCTAssertTrue(biography.waitForExistence(timeout: 5))
         // The previous fixed y=0.42 landed on the nested social links rail.

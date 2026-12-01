@@ -59,14 +59,30 @@ private final class PanelImageFixtureProtocol: URLProtocol, @unchecked Sendable 
     }
 }
 struct ProfileFixture: UIViewControllerRepresentable {
+    @MainActor final class Coordinator: NSObject {
+        @objc func observeBack(_ gesture: UIGestureRecognizer) {
+            if [.began, .ended, .cancelled].contains(gesture.state) {
+                print("PROFILE_EDGE_GESTURE: state=\(gesture.state.rawValue)")
+            }
+        }
+    }
+    func makeCoordinator() -> Coordinator { Coordinator() }
     func makeUIViewController(context: Context) -> ProfileNavigationController {
         let root = UIHostingController(rootView: AnyView(EmptyView()))
         let navigation = ProfileNavigationController(root: root)
+        navigation.loadViewIfNeeded()
+        navigation.interactivePopGestureRecognizer?.addTarget(context.coordinator, action: #selector(Coordinator.observeBack(_:)))
         root.rootView = AnyView(Button("Open fixture profile") { [weak navigation] in
             guard let navigation else { return }
             let profile = UIHostingController(rootView: ProfileFixtureContent(close: { [weak navigation] in
                 navigation?.closeProfile()
-            }, navigationSettled: { [weak navigation] in navigation?.profileIsSettled == true }))
+            }, navigationSettled: { [weak navigation] in navigation?.profileIsSettled == true },
+                edgeReady: { [weak navigation] in
+                    guard let navigation, let edge = navigation.interactivePopGestureRecognizer,
+                          edge.isEnabled, edge.delegate === navigation else { return false }
+                    if #available(iOS 26.0, *) { return navigation.interactiveContentPopGestureRecognizer?.isEnabled != true }
+                    return true
+                }))
             _ = navigation.openProfile(profile)
         })
         return navigation
@@ -78,14 +94,16 @@ struct ProfileFixture: UIViewControllerRepresentable {
 private struct ProfileFixtureContent: View {
     let close: () -> Void
     let navigationSettled: @MainActor () -> Bool
+    let edgeReady: @MainActor () -> Bool
     @State private var navigationReady = false
     @StateObject private var model: ChannelProfileModel
     private let images = ChannelImageCache(protocolClasses: [PanelImageFixtureProtocol.self])
     private let clock = StreamClock()
     @State private var openedLink = ""
     @State private var openCount = 0
-    init(close: @escaping () -> Void, navigationSettled: @escaping @MainActor () -> Bool) {
-        self.close = close; self.navigationSettled = navigationSettled
+    init(close: @escaping () -> Void, navigationSettled: @escaping @MainActor () -> Bool,
+         edgeReady: @escaping @MainActor () -> Bool) {
+        self.close = close; self.navigationSettled = navigationSettled; self.edgeReady = edgeReady
         var channel = FollowedChannel(username: "fixture", displayName: "Profile fixture")
         channel.channelID = "123"
         channel.isLive = true
@@ -112,7 +130,9 @@ private struct ProfileFixtureContent: View {
                     .accessibilityIdentifier("profile.opened-link").allowsHitTesting(false)
             } else if navigationReady {
                 Text("Navigation settled").font(.caption2)
-                    .accessibilityIdentifier("profile.navigation-ready").allowsHitTesting(false)
+                    .accessibilityIdentifier("profile.navigation-ready")
+                    .accessibilityValue(edgeReady() ? "Native edge ready" : "Native edge not ready")
+                    .allowsHitTesting(false)
             }
         }
         .task {

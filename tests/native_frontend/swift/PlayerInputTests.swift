@@ -259,12 +259,17 @@ final class PlayerInputTests: XCTestCase {
                 let frame = last.frame
                 if !frame.isEmpty { return frame.minY >= viewport.maxY }
             }
-            let earlier = chat.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@ AND label != %@",
-                "Reader: Message ", "Reader: Message 60")).allElementsBoundByIndex
-            return earlier.contains { row in
+            // LazyVStack accessibility can recycle indexed descendants
+            // between the list snapshot and a later frame query. Use the
+            // stable exact labels of the owned fixture instead; the viewport
+            // spans about 19 rows, so spaced candidates cover reading positions.
+            for index in [32, 24, 40, 16, 48, 8, 56, 1] {
+                let row = app.staticTexts["Reader: Message \(index)"]
+                guard row.exists else { continue }
                 let frame = row.frame
-                return !frame.isEmpty && viewport.intersects(frame)
+                if !frame.isEmpty && viewport.contains(frame) { return true }
             }
+            return false
         }
         let scrolled = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
             awayFromLiveEdge()

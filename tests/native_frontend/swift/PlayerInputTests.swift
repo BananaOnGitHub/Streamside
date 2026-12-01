@@ -405,15 +405,22 @@ final class PlayerInputTests: XCTestCase {
         assertDismissed(send)
         XCTAssertEqual(receive.value as? String, "Animated variable-aspect artwork ready")
         receive.tap()
-        let rich = app.descendants(matching: .any).matching(NSPredicate(format: "label == %@", "Reader: FixtureWave Themed100")).firstMatch
+        // After composer dismissal the viewport can still change while
+        // the lazy transcript materializes the first rich row. Compare
+        // against current geometry, not a snapshot preceding that layout.
+        func richRowAtLiveEdge(_ label: String) -> XCUIElement {
+            let row = app.otherElements.matching(NSPredicate(format: "label == %@", label)).firstMatch
+            let visible = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+                guard row.exists else { return false }
+                let frame = row.frame, viewport = chat.frame
+                return !frame.isEmpty && viewport.contains(frame) && viewport.maxY - frame.maxY < 24
+            }, object: nil)
+            XCTAssertEqual(XCTWaiter.wait(for: [visible], timeout: 15), .completed,
+                           "The entire rich row must be visible at the live edge: " + label)
+            return row
+        }
+        let rich = richRowAtLiveEdge("Reader: FixtureWave Themed100")
         let richViewport = chat.frame
-        let richVisible = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
-            guard rich.exists else { return false }
-            let frame = rich.frame
-            return !frame.isEmpty && richViewport.contains(frame) && richViewport.maxY - frame.maxY < 24
-        }, object: nil)
-        XCTAssertEqual(XCTWaiter.wait(for: [richVisible], timeout: 5), .completed,
-                       "The entire rich row must be visible at the live edge")
         // The real UIKit image views must honor the inline frame rather than
         // drawing at their 84x42 decoded dimensions on top of adjacent words.
         let images = rich.images.allElementsBoundByIndex.map(\.frame).sorted { $0.minX < $1.minX }
@@ -436,19 +443,14 @@ final class PlayerInputTests: XCTestCase {
         // local images are delivered. Neither raw token may flash as text,
         // and the amount and artwork slots must keep their exact positions.
         receive.tap()
-        let square = app.descendants(matching: .any).matching(NSPredicate(format: "label == %@", "Reader: SquareWave Square100")).firstMatch
-        let squareVisible = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
-            guard square.exists else { return false }
-            let frame = square.frame
-            return !frame.isEmpty && richViewport.contains(frame) && richViewport.maxY - frame.maxY < 24
-        }, object: nil)
-        XCTAssertEqual(XCTWaiter.wait(for: [squareVisible], timeout: 5), .completed)
+        let square = richRowAtLiveEdge("Reader: SquareWave Square100")
+        let squareViewport = chat.frame
         let pendingSlots = square.images.allElementsBoundByIndex.sorted { $0.frame.minX < $1.frame.minX }
         XCTAssertEqual(pendingSlots.count, 2)
         guard pendingSlots.count == 2 else { return }
         let pendingFrames = pendingSlots.map(\.frame)
         XCTAssertTrue(pendingSlots.allSatisfy { $0.value as? String == "Artwork pending" })
-        XCTAssertTrue(pendingFrames.allSatisfy { !$0.isEmpty && richViewport.contains($0) && abs($0.width - $0.height) < 1 })
+        XCTAssertTrue(pendingFrames.allSatisfy { !$0.isEmpty && squareViewport.contains($0) && abs($0.width - $0.height) < 1 })
         XCTAssertFalse(square.staticTexts["SquareWave"].exists)
         XCTAssertFalse(square.staticTexts["Square100"].exists)
         let squareAmount = square.staticTexts["100"]

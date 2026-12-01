@@ -10,6 +10,14 @@ import sys
 import time
 
 
+class CommandFailed(RuntimeError):
+    """A completed owned command returned nonzero; retain its actual output."""
+    def __init__(self, message, code, output):
+        super().__init__(message)
+        self.code = code
+        self.output = output
+
+
 class StartupTimeout(RuntimeError):
     """A command reached its setup deadline without its execution marker."""
     def __init__(self, message, output):
@@ -100,7 +108,8 @@ def run_logged(args, *, cwd, log_path, timeout=240, label=None, summary=False,
             emit(decoder.decode(b"", final=True))
             code = process.wait()
             if code:
-                raise RuntimeError(f"Command exited {code}: {title}; see streamed output and build.log")
+                raise CommandFailed(f"Command exited {code}: {title}; see streamed output and build.log",
+                                    code, b"".join(chunks).decode("utf-8", errors="replace"))
             status = "PASS"
             return b"".join(chunks).decode("utf-8", errors="replace").strip()
         except BaseException as error:

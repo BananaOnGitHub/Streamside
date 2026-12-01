@@ -7,7 +7,7 @@ from unittest.mock import patch
 import zipfile
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / 'tools/native_frontend'))
-from build_progress import StartupTimeout
+from build_progress import CommandFailed, StartupTimeout
 from controls_ui import EXPECTED, SELECTED_SUITE_FINISHED, SELECTED_SUITE_PASSED, run_controls_ui
 
 
@@ -27,7 +27,7 @@ class CoordinateGates(unittest.TestCase):
     }
 
     def exercise(self, fail=None, missing_count=False, missing_clipboard=False,
-                 startup_stalls=None, expect_startup_failure=False):
+                 startup_stalls=None, expect_startup_failure=False, completed_failures=()):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
             (root / 'output').mkdir()
@@ -44,6 +44,12 @@ class CoordinateGates(unittest.TestCase):
                         raise StartupTimeout("Startup deadline exceeded", stalls[name].pop(0))
                     if name == fail:
                         raise RuntimeError('Actual coordinate gate failed')
+                    if name in completed_failures:
+                        output = (f"Test Case '-[PlayerInputTests.PlayerInputTests {name}]' started.\n"
+                                  f"Test Case '-[PlayerInputTests.PlayerInputTests {name}]' failed (1.0 seconds).\n"
+                                  "Test Suite 'Selected tests' failed at 2026-11-20 08:12:46.650.\n"
+                                  "\t Executed 1 test, with 1 failure (0 unexpected) in 1.000 (1.001) seconds\n")
+                        raise CommandFailed('Owned test failed', 65, output)
                     count = '0 tests' if missing_count else '1 test'
                     footer = f"Test Suite 'Selected tests' passed at 2026-11-20 08:12:46.650.\n\t Executed {count}, with 0 failures (0 unexpected) in 1.000 (1.001) seconds"
                     return (f"Test Case '-[PlayerInputTests {name}]' passed\n" + footer + '\n'
@@ -58,7 +64,13 @@ class CoordinateGates(unittest.TestCase):
                     with self.assertRaises((RuntimeError, ValueError)):
                         run_controls_ui(root, root, 'owned-device', run)
                     with zipfile.ZipFile(root / 'output/player-input-failure.zip') as archive:
-                        self.assertIn('owned.png', archive.namelist())
+                        self.assertTrue(any(name.endswith('/owned.png') for name in archive.namelist()))
+                elif completed_failures:
+                    with self.assertRaisesRegex(RuntimeError, 'Required coordinate cases failed: '+', '.join(completed_failures)):
+                        run_controls_ui(root, root, 'owned-device', run)
+                    with zipfile.ZipFile(root / 'output/player-input-failure.zip') as archive:
+                        for name in completed_failures:
+                            self.assertIn(name+'/owned.png', archive.namelist())
                 else:
                     self.assertEqual(run_controls_ui(root, root, 'owned-device', run), EXPECTED)
             return calls
@@ -99,6 +111,13 @@ class CoordinateGates(unittest.TestCase):
         self.assertEqual(len(tests), 4)
         export = next(args for args, _ in calls if 'xcresulttool' in args)
         self.assertEqual(Path(export[export.index('--path') + 1]).name, 'testPlainControls.xcresult')
+
+    def test_completed_test_failures_preserve_all_later_gate_evidence_but_reject_build(self):
+        calls = self.exercise(completed_failures=('testChatCatchUp', 'testChannelProfile'))
+        tests = [args for args, _ in calls if 'test-without-building' in args]
+        self.assertEqual(len(tests), 9)
+        self.assertEqual([next(a for a in args if a.startswith('-only-testing:')).rsplit('/', 1)[-1] for args in tests], self.names)
+        self.assertFalse(any('simctl' in args for args, _ in calls))
 
     def test_silent_startup_stall_reboots_once_and_runs_every_gate(self):
         calls = self.exercise(startup_stalls={'testMarkedContentConsent': ['Writing result bundle']})

@@ -7,7 +7,7 @@ import plistlib
 import re
 import zipfile
 
-from build_progress import StartupTimeout
+from build_progress import CommandFailed, StartupTimeout
 
 SOURCES = ['native/swift/PlaybackDockLayout.swift','native/swift/PlaybackPresentation.swift','native/swift/PlaybackDock.swift','tests/native_frontend/swift/MiniPlayerFixture.swift','native/swift/TheatreChat.swift','native/swift/ChatComposer.swift','native/swift/ChatAvatars.swift','native/swift/TwitchChatMessages.swift','native/swift/ChatRichText.swift','native/swift/ChatArtwork.swift','native/swift/TwitchGuestChat.swift','native/swift/ChannelProfileModel.swift','native/swift/ChannelProfileView.swift','native/swift/PanelMarkdown.swift','native/swift/PanelMarkdownView.swift','native/swift/PanelMarkdownLinkText.swift','native/swift/PanelLinkPreview.swift','native/swift/ProfileTabSwipe.swift','native/swift/ProfileAccent.swift','native/swift/ProfileNavigationController.swift','native/swift/ChannelImages.swift','native/swift/ProfileArtworkMenu.swift','native/swift/FollowedChannelRows.swift','native/swift/LiveRing.swift','native/swift/MeasuredStreamTitle.swift','native/swift/TitleHaptics.swift','tests/native_frontend/swift/ProfileFixture.swift','native/swift/StreamQualityPreferences.swift','native/swift/LocalTestStream.swift','native/swift/LocalTestStreamViews.swift','tests/native_frontend/swift/LocalTestEditorFixture.swift','tests/native_frontend/swift/RenderedFrameDirection.swift','native/swift/TheatrePlayback.swift','tests/native_frontend/swift/MarkedWarningFixture.swift','native/swift/MarkedContentGate.swift','native/swift/MarkedContentWarning.swift','native/swift/VerificationBadge.swift','native/swift/AnchoredPreviewController.swift', 'native/swift/ContextPreviewSession.swift', 'native/swift/QuickLookController.swift', 'tests/native_frontend/swift/ContextPreviewFixture.swift', 'native/swift/QuickLookPanel.swift', 'native/swift/StreamTags.swift', 'native/swift/ThumbnailActions.swift', 'native/swift/PlayerControls.swift', 'native/swift/PlayerCanvas.swift', 'native/swift/PlayerControlMotion.swift',
            'native/swift/NativeModels.swift', 'native/swift/StreamClock.swift',
@@ -102,8 +102,9 @@ def suite_footer(outcome, failures):
 
 
 SELECTED_SUITE_PASSED = re.compile(suite_footer('passed', '0 failures'), re.MULTILINE)
+SELECTED_SUITE_FAILED = re.compile(suite_footer('failed', '1 failure'), re.MULTILINE)
 SELECTED_SUITE_FINISHED = re.compile(
-    SELECTED_SUITE_PASSED.pattern + '|' + suite_footer('failed', '1 failure'), re.MULTILINE)
+    SELECTED_SUITE_PASSED.pattern + '|' + SELECTED_SUITE_FAILED.pattern, re.MULTILINE)
 TEST_STARTUP_SECONDS = 150
 RESULT_FINALIZATION_SECONDS = 240
 # The two control styles exercise the same many-step clipboard/animation
@@ -129,6 +130,8 @@ def run_controls_ui(root, stage, device, run):
     names = ['testChatCatchUp', 'testMarkedContentConsent', 'testGlassControls', 'testPlainControls',
              'testPreviewPanelLayoutAndActions', 'testThumbnailHoldAndTap', 'testChannelProfile', 'testProfilePreviews', 'testMiniPlayerDock']
     outputs = []
+    completed_failures = []
+    failure_root = folder.parent/'failure-attachments'
     # Keep completed assertions, per-case deadlines and result bundles intact.
     # A single simulator reboot is allowed for a silent pre-execution stall,
     # not for a case failure, execution timeout or result-finalization timeout.
@@ -164,15 +167,30 @@ def run_controls_ui(root, stage, device, run):
             if not SELECTED_SUITE_PASSED.search(observed + "\n"):
                 raise ValueError('Exactly one successful coordinate test must execute: '+name)
             outputs.append(observed)
-        except Exception:
-            exported=folder.parent/('failure-attachments-'+name)
+        except Exception as error:
+            exported=failure_root/name
             try:
+                failure_root.mkdir(exist_ok=True)
                 run(['xcrun','xcresulttool','export','attachments','--path',str(result_bundle),'--output-path',str(exported)],
                     timeout=45, label='Export owned simulator failure screenshots: '+name)
-                preserve_failure_images(exported, root/'output/player-input-failure.zip')
+                preserve_failure_images(failure_root, root/'output/player-input-failure.zip')
             except Exception as evidence_error:
                 print('Failure screenshot export unavailable: '+str(evidence_error), flush=True)
+            # A normal, finalized single-case XCTest assertion failure is
+            # conclusive. Preserve it and gather independent later results
+            # on their fresh app launches; it can NEVER authorize packaging.
+            # Timeouts, crashed/ambiguous suites and infrastructure failures
+            # still terminate immediately rather than reuse an unclean runner.
+            if (isinstance(error, CommandFailed) and error.code == 65
+                    and case_started(name).search(error.output)
+                    and re.search(r"^Test Case '-\[PlayerInputTests\.PlayerInputTests "+re.escape(name)+r"\]' failed", error.output, re.MULTILINE)
+                    and SELECTED_SUITE_FAILED.search(error.output + "\n")):
+                completed_failures.append(name)
+                print('Completed failed coordinate case: '+name+'; continuing independent validation (build will fail)', flush=True)
+                continue
             raise
+    if completed_failures:
+        raise RuntimeError('Required coordinate cases failed: '+', '.join(completed_failures)+'; no components accepted')
     observed='\n'.join(outputs)
     if observed.count('PLAYER_CLIPBOARD PASS:') != 2:
         raise ValueError('Both real Copy Link and system-share paste round trips must pass')

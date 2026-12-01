@@ -61,9 +61,9 @@ supply at most 20 duration samples. The prediction is the nearest-rank 90th
 percentile plus 30% and two minutes, rounded up. With fewer than five samples,
 a 25-minute floor applies; this is a cautious estimate, not a statistical
 confidence bound. Failed/cancelled short runs cannot lower it. A prediction over
-the 40-minute workflow timeout selects GitHub Actions.
+the 60-minute workflow timeout selects GitHub Actions.
 
-Admission additionally requires the full 40-minute timeout plus a ten-minute
+Admission additionally requires the full 60-minute timeout plus a ten-minute
 reserve. Every unfinished account build reserves another 120 minutes, even if
 it belongs to a different application. History is bounded at 1,000 records;
 incomplete or unrecognized quota/history selects GitHub Actions. This protects

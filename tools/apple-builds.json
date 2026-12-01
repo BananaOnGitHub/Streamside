@@ -5,7 +5,7 @@
   "codemagic_personal_team": "6ad8f3b29da34f565491acae",
   "codemagic_workflow": "native-swiftui",
   "github_workflow": "native-swiftui.yml",
-  "max_minutes": 40,
+  "max_minutes": 60,
   "reserve_minutes": 10,
   "bootstrap_minutes": 25
 }

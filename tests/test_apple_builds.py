@@ -29,10 +29,10 @@ class Routing(unittest.TestCase):
         self.assertEqual(result['provider'], 'codemagic')
         self.assertEqual(result['remaining_minutes'], 489)
         self.assertEqual(result['predicted_minutes'], 25)
-        self.assertEqual(result['required_minutes'], 50)
+        self.assertEqual(result['required_minutes'], 70)
 
     def test_insufficient_budget_and_exact_threshold(self):
-        for remaining, provider in [(49, 'github'), (50, 'codemagic'), (0, 'github')]:
+        for remaining, provider in [(69, 'github'), (70, 'codemagic'), (0, 'github')]:
             self.user['buildTimes']['currentPeriod']['free'] = 30000 - remaining * 60
             self.user['billing']['usage']['currentPeriod']['buildTime']['mac_mini_m2_free'] = 30000 - remaining * 60
             self.assertEqual(builds.budget(self.user, [], [])['provider'], provider)

@@ -106,6 +106,14 @@ SELECTED_SUITE_FINISHED = re.compile(
     SELECTED_SUITE_PASSED.pattern + '|' + suite_footer('failed', '1 failure'), re.MULTILINE)
 TEST_STARTUP_SECONDS = 150
 RESULT_FINALIZATION_SECONDS = 240
+# The two control styles exercise the same many-step clipboard/animation
+# sequence. Remote accessibility stalls can exceed the ordinary case budget.
+CASE_EXECUTION_SECONDS = {
+    'testMarkedContentConsent': 600,
+    'testPreviewPanelLayoutAndActions': 600,
+    'testGlassControls': 450,
+    'testPlainControls': 450,
+}
 
 
 def case_started(name):
@@ -130,7 +138,7 @@ def run_controls_ui(root, stage, device, run):
         def execute(bundle):
             return run(base+['test-without-building', '-only-testing:PlayerInputTests/PlayerInputTests/'+name,
                               '-resultBundlePath', str(bundle)],
-                         timeout=600 if name in ('testMarkedContentConsent', 'testPreviewPanelLayoutAndActions') else 300,
+                         timeout=CASE_EXECUTION_SECONDS.get(name, 300),
                          label='Coordinate gate: '+name,
                          startup=(case_started(name), TEST_STARTUP_SECONDS),
                          finalization=(SELECTED_SUITE_FINISHED, RESULT_FINALIZATION_SECONDS))

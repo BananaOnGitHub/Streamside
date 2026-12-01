@@ -191,6 +191,52 @@ import CoreGraphics
         print("PASS: read-only chat parsing, display names, colors, moderation, bounded transcript, and unread catch-up")
     }
 
+    @MainActor private final class BatchObservations {
+        var batches: [[TwitchChatEvent]] = []
+    }
+
+    @MainActor static func chatBurstDelivery() async {
+        let buffer = TwitchChatBatchBuffer()
+        let observed = BatchObservations()
+        let events: [TwitchChatEvent] = (0..<2048).flatMap { index -> [TwitchChatEvent] in
+            let message = TwitchChatEvent.message(.init(id: "burst-\(index)", login: "fixture",
+                displayName: "", color: nil, body: "Owned fixture"))
+            if index == 1024 { return [message, .clear(login: "fixture")] }
+            if index.isMultiple(of: 61) { return [message, .removeMessage("burst-\(index)")] }
+            return [message]
+        }
+        await withTaskGroup(of: Void.self) { group in
+            group.addTask { await buffer.deliver { observed.batches.append($0) } }
+            await buffer.enqueue(events)
+            await buffer.finish()
+        }
+        precondition(observed.batches.flatMap { $0 } == events, "Burst delivery must preserve every event and its moderation order")
+        precondition(observed.batches.count < events.count / 10)
+        precondition(observed.batches.allSatisfy { !$0.isEmpty && $0.count <= TwitchChatBatchBuffer.capacity })
+        var batched = TwitchChatTranscript(), reference = TwitchChatTranscript()
+        for batch in observed.batches { batched.apply(batch) }
+        for event in events { reference.apply([event]) }
+        precondition(batched.messages == reference.messages && batched.messages.count == 200)
+        print("PASS: bounded burst delivery, ordered moderation and rolling transcript")
+    }
+
+    static func playerZoomGeometry() {
+        let neutral = PlayerZoomTransform()
+        let anchor = CGPoint(x: 0.2, y: -0.15)
+        let zoom = neutral.pinched(by: 2, from: anchor, to: anchor)
+        precondition(zoom.scale == 2 && abs(zoom.offset.x + 0.2) < 0.0001 && abs(zoom.offset.y - 0.15) < 0.0001)
+        let moved = zoom.pinched(by: 1, from: anchor, to: CGPoint(x: 0.3, y: -0.1))
+        precondition(abs(moved.offset.x + 0.1) < 0.0001 && abs(moved.offset.y - 0.2) < 0.0001)
+        let maxZoom = moved.pinched(by: 100, from: .zero, to: .zero)
+        precondition(maxZoom.scale == 4)
+        let panned = maxZoom.panned(by: CGPoint(x: -10, y: 10))
+        precondition(panned.offset == CGPoint(x: -1.5, y: 1.5))
+        precondition(panned.pinched(by: 0.01, from: .zero, to: .zero) == neutral)
+        precondition(neutral.pinched(by: .nan, from: .zero, to: .zero) == neutral)
+        precondition(PlayerZoomTransform(scale: .infinity, offset: CGPoint(x: 100, y: 100)) == neutral)
+        print("PASS: theatre zoom focal geometry, four-times limit, pan bounds and full-size reset")
+    }
+
     static func chatRichText() {
         let input = "@id=rich;emotes=25:2-6,8-12/emotesv2_abc:14-17;bits=150 :reader!user@host PRIVMSG #fixture :😀 Kappa Kappa Wave Themed150"
         guard case .message(let message)? = TwitchChatMessages.parse(input, channel: "fixture").first else { fatalError("Rich chat message") }
@@ -227,7 +273,9 @@ import CoreGraphics
     @MainActor static func main() async {
         localTestData()
         chatMessages()
+        await chatBurstDelivery()
         chatRichText()
+        playerZoomGeometry()
         let suite = "dev.streamside.quality-models-fixture"
         let defaults = UserDefaults(suiteName: suite)!; defaults.removePersistentDomain(forName: suite)
         defer { defaults.removePersistentDomain(forName: suite) }

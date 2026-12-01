@@ -116,7 +116,7 @@ struct TheatreContent: View {
                             }.accessibilityLabel("Minimize local test stream").padding(8)
                         }
                 } else if playback.native != nil {
-                    PlayerCanvas(toggleControls: {
+                    PlayerCanvas(zoom: playback.zoom, toggleControls: {
                         SSNPlayerControlEvent(0)
                         controls.toggle(now: ProcessInfo.processInfo.systemUptime)
                     }) {
@@ -212,7 +212,7 @@ struct PlaybackMedia: View {
             if playback.contentGate == nil {
                 if playback.localTest != nil { LocalTestMedia() }
                 else if let native = playback.native {
-                    PassivePlayerSurface(surface: native.view)
+                    ZoomedPlayerSurface(surface: native.view, zoom: playback.zoom)
                 }
             }
         }

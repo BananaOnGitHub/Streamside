@@ -15,7 +15,18 @@ enum TwitchGuestChat {
 
     private static let endpoint = URL(string: "wss://irc-ws.chat.twitch.tv:443")!
 
-    static func listen(channel: String, update: @escaping @MainActor (Update) -> Void) async {
+    static func listen(channel: String, update: @escaping @MainActor @Sendable (Update) -> Void) async {
+        let buffer = TwitchChatBatchBuffer()
+        await withTaskGroup(of: Void.self) { group in
+            group.addTask { await buffer.deliver { update(.events($0)) } }
+            await connect(channel: channel, buffer: buffer, update: update)
+            await buffer.finish()
+            if Task.isCancelled { group.cancelAll() }
+        }
+    }
+
+    private static func connect(channel: String, buffer: TwitchChatBatchBuffer,
+                                update: @escaping @MainActor @Sendable (Update) -> Void) async {
         guard let channel = TwitchChatMessages.normalizedLogin(channel) else {
             await update(.status(.unavailable))
             return
@@ -35,7 +46,7 @@ enum TwitchGuestChat {
             let ended = await withTaskCancellationHandler {
                 guard !Task.isCancelled else { return End.retry(joined: false) }
                 socket.resume()
-                return await read(socket, channel: channel, update: update)
+                return await read(socket, channel: channel, buffer: buffer, update: update)
             } onCancel: {
                 socket.cancel(with: .goingAway, reason: nil)
             }
@@ -55,8 +66,8 @@ enum TwitchGuestChat {
         }
     }
 
-    private static func read(_ socket: URLSessionWebSocketTask, channel: String,
-                             update: @escaping @MainActor (Update) -> Void) async -> End {
+    private static func read(_ socket: URLSessionWebSocketTask, channel: String, buffer: TwitchChatBatchBuffer,
+                             update: @escaping @MainActor @Sendable (Update) -> Void) async -> End {
         var welcomed = false
         var joined = false
         let registrationDeadline = Task {
@@ -95,7 +106,7 @@ enum TwitchGuestChat {
                     }
                 }
                 if !transcriptUpdates.isEmpty, !Task.isCancelled {
-                    await update(.events(transcriptUpdates))
+                    await buffer.enqueue(transcriptUpdates)
                 }
             }
         } catch {

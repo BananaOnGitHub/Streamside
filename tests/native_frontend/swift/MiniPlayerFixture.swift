@@ -43,7 +43,7 @@ import UIKit
                 }
             } video: {
                 if let item = presentation.item, let native = item.playback.native {
-                    PassivePlayerSurface(surface: native.view)
+                    ZoomedPlayerSurface(surface: native.view, zoom: item.playback.zoom)
                         .id(item.id)
                         .task(id: item.id) {
                             guard presentation.item?.id == item.id else { return }
@@ -69,7 +69,7 @@ import UIKit
             } theatre: { videoSize, width in
                 VStack(spacing: 0) {
                     TheatreVideoSlot(size: videoSize) {
-                        PlayerCanvas(toggleControls: {}) {
+                        PlayerCanvas(zoom: presentation.item?.playback.zoom, toggleControls: {}) {
                             VStack {
                                 HStack {
                                     Button { composerFocused = false; _ = presentation.minimize() } label: {
@@ -179,6 +179,18 @@ import UIKit
         guard presentation.open(channel: channel, account: account, valid: { true }, prepare: { _ in }),
               let native = presentation.item?.playback.native else { return }
         native.view.backgroundColor = .systemTeal
+        // A known edge patch on the actual UIKit media: zoom must crop it,
+        // not stretch the player controls or resize its native host.
+        let stripe = UIView()
+        stripe.backgroundColor = .yellow
+        stripe.translatesAutoresizingMaskIntoConstraints = false
+        native.view.addSubview(stripe)
+        NSLayoutConstraint.activate([
+            stripe.leadingAnchor.constraint(equalTo: native.view.leadingAnchor),
+            stripe.topAnchor.constraint(equalTo: native.view.topAnchor),
+            stripe.bottomAnchor.constraint(equalTo: native.view.bottomAnchor),
+            stripe.widthAnchor.constraint(equalTo: native.view.widthAnchor, multiplier: 0.12)
+        ])
         native.videoAspectRatio = 4.0 / 3.0
         presentation.item?.playback.update()
     }

@@ -67,11 +67,14 @@ enum ProfilePlaybackDisposition: Equatable { case covered, alreadyPlaying, previ
     }
     @discardableResult func minimize() -> Bool {
         guard var current = item, current.mode == .theatre, current.playback.contentGate == nil, valid() else { return false }
+        // The mini-player always displays the full uncropped stream.
+        current.playback.zoom.setTheatre(false)
         current.mode = .docked; item = current; changed(.docked)
         return true
     }
     @discardableResult func expand() -> Bool {
         guard !dockClosing, var current = item, current.mode == .docked, valid() else { return false }
+        current.playback.zoom.setTheatre(true)
         current.mode = .theatre; item = current; changed(.theatre)
         return true
     }

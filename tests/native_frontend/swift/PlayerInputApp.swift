@@ -171,6 +171,7 @@ private final class MotionFrameSamples {
 
 private struct InputTestContent: View {
     @State private var media = InputHungryVideo()
+    @StateObject private var zoom = PlayerZoomState()
     @StateObject private var clock = StreamClock()
     @State private var visibility = PlayerControlsVisibility()
     @State private var presenting = false
@@ -337,7 +338,7 @@ private struct InputTestContent: View {
         VStack {
             if closed { Text("Closed").accessibilityIdentifier("closed") }
             else {
-                PlayerCanvas(surface: media, toggleControls: { visibility.toggle(now: ProcessInfo.processInfo.systemUptime) }) {
+                PlayerCanvas(surface: media, zoom: zoom, toggleControls: { visibility.toggle(now: ProcessInfo.processInfo.systemUptime) }) {
                     PlayerControls(visible: motionVisible ?? visibility.visible, channel: channel, clock: clock, paused: paused, muted: muted,
                                    close: { closed = true }, pause: { paused.toggle() }, mute: { muted.toggle() },
                                    interact: interact, presentationChanged: { presenting = $0 },
@@ -395,6 +396,7 @@ private struct ChatReadingFixture: View {
     @State private var latest = 60
     @State private var deliveryPending = false
     @State private var squareLoaded = false
+    @State private var burstStarted = false
     @FocusState private var composerFocused: Bool
     @State private var controlsVisible = true
     @State private var infoProgress = 0.0
@@ -456,11 +458,30 @@ private struct ChatReadingFixture: View {
             HStack(spacing: 18) {
                 Button("Toggle controls") { controlsVisible.toggle() }
                     .accessibilityValue(composerFocused ? "Editing chat" : "Reading chat")
-                Button(deliveryPending ? "Confirm delivery" : latest == 72 && !squareLoaded ? "Load artwork" : "Receive 3 messages") {
+                Button(deliveryPending ? "Confirm delivery" : squareLoaded ? "Receive burst" : latest == 72 ? "Load artwork" : "Receive 3 messages") {
                     if deliveryPending {
                         deliveryPending = false
                     } else if latest == 72 && !squareLoaded {
                         squareLoaded = true
+                    } else if squareLoaded {
+                        guard !burstStarted else { return }
+                        burstStarted = true
+                        controlsVisible = false
+                        let publish: @MainActor @Sendable ([TwitchChatEvent]) -> Void = { events in
+                            withTransaction(Transaction(animation: nil)) { timeline.apply(events) }
+                        }
+                        Task {
+                            let buffer = TwitchChatBatchBuffer()
+                            await withTaskGroup(of: Void.self) { group in
+                                group.addTask { await buffer.deliver(publish) }
+                                group.addTask {
+                                    for start in stride(from: 73, through: 1096, by: 32) {
+                                        await buffer.enqueue(Self.burstMessages(start...min(start + 31, 1096)))
+                                    }
+                                    await buffer.finish()
+                                }
+                            }
+                        }
                     } else {
                         timeline.apply(Self.messages((latest + 1)...(latest + 3)))
                         latest += 3
@@ -491,6 +512,23 @@ private struct ChatReadingFixture: View {
                 return .sent
             }
             .layoutPriority(1)
+        }
+    }
+
+    nonisolated private static func burstMessages(_ indices: ClosedRange<Int>) -> [TwitchChatEvent] {
+        indices.flatMap { index -> [TwitchChatEvent] in
+            if index.isMultiple(of: 5) {
+                return [.message(.init(id: String(index), login: "reader", displayName: "Reader", color: 0x00AF99,
+                    body: "FixtureWave Themed100", emotes: [.init(id: "fixture_art", start: 0, end: 10)], bits: 100))]
+            }
+            if index.isMultiple(of: 7) {
+                return [.message(.init(id: String(index), login: "reader", displayName: "Reader", color: nil,
+                    body: "A longer synthetic chat message with several words that wrap naturally across the chat viewport."))]
+            }
+            if index.isMultiple(of: 53) {
+                return messages(index...index) + [.removeMessage(String(index))]
+            }
+            return messages(index...index)
         }
     }
 

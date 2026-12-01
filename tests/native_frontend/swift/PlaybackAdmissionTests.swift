@@ -1,4 +1,5 @@
 import Foundation
+import CoreGraphics
 
 // Only the Objective-C media boundary is synthetic. Execute the production
 // TheatrePlayback and MarkedContentGate state/ownership with no Apple video SDK.
@@ -122,7 +123,11 @@ import Foundation
         native.videoAspectRatio = 4.0 / 3.0; item.playback.update()
         precondition(abs(presentation.aspectRatio - 4.0 / 3.0) < 0.001)
         for _ in 0..<3 {
+            item.playback.zoom.update(PlayerZoomTransform(scale: 4, offset: CGPoint(x: 1, y: 1)))
             precondition(presentation.minimize() && presentation.item?.mode == .docked)
+            precondition(item.playback.zoom.transform == PlayerZoomTransform(), "The dock must restore the full video without starting it again")
+            item.playback.zoom.update(PlayerZoomTransform(scale: 2))
+            precondition(item.playback.zoom.transform == PlayerZoomTransform(), "The dock must reject late theatre gesture updates")
             precondition(presentation.item?.id == item.id && presentation.item?.playback === item.playback)
             precondition(presentation.expand() && presentation.item?.mode == .theatre)
             precondition(native.starts == 1 && native.isPaused && native.isMuted)

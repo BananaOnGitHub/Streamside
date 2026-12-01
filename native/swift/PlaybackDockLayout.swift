@@ -1,5 +1,6 @@
 import Foundation
 import CoreGraphics
+import Combine
 
 // The stage's coordinate space is the shell's safe area. Video boxes have
 // their own aspect ratio, not the 44pt height of stock music accessories.
@@ -77,4 +78,51 @@ struct PlaybackDockScroll {
         return previous != compact
     }
     mutating func expand() { compact = false; travel = 0 }
+}
+
+// Zoom coordinates are normalized to the unscaled viewport, so resizing for
+// the keyboard cannot leave an offset that exposes the player's empty edges.
+struct PlayerZoomTransform: Equatable {
+    static let maximum: CGFloat = 4
+    let scale: CGFloat
+    let offset: CGPoint
+
+    init(scale: CGFloat = 1, offset: CGPoint = .zero) {
+        self.scale = scale.isFinite ? min(Self.maximum, max(1, scale)) : 1
+        let limit = (self.scale - 1) / 2
+        self.offset = CGPoint(x: offset.x.isFinite ? min(limit, max(-limit, offset.x)) : 0,
+                              y: offset.y.isFinite ? min(limit, max(-limit, offset.y)) : 0)
+    }
+
+    // Finger centroids are expressed relative to the center of the viewport.
+    // Preserve the content point under the pinch, including centroid travel.
+    func pinched(by factor: CGFloat, from start: CGPoint, to end: CGPoint) -> Self {
+        guard factor.isFinite, factor > 0 else { return self }
+        let target = min(Self.maximum, max(1, scale * factor))
+        let ratio = target / scale
+        return Self(scale: target, offset: CGPoint(x: end.x + (offset.x - start.x) * ratio,
+                                                    y: end.y + (offset.y - start.y) * ratio))
+    }
+    func panned(by delta: CGPoint) -> Self {
+        Self(scale: scale, offset: CGPoint(x: offset.x + delta.x, y: offset.y + delta.y))
+    }
+}
+
+// Separate observation from playback so pinch updates invalidate the video
+// and gesture value only, not the theatre, its chat, or the navigation shell.
+@MainActor final class PlayerZoomState: ObservableObject {
+    @Published private(set) var transform = PlayerZoomTransform()
+    private var theatre = true
+    func update(_ next: PlayerZoomTransform) {
+        if theatre, next != transform { transform = next }
+    }
+    func reset() {
+        if transform != PlayerZoomTransform() { transform = PlayerZoomTransform() }
+    }
+    // Reject late recognizer updates from the departing theatre as well as
+    // omitting the gesture surface entirely from the dock.
+    func setTheatre(_ active: Bool) {
+        theatre = active
+        if !active { reset() }
+    }
 }

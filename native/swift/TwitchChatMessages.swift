@@ -145,20 +145,31 @@ struct TwitchChatTranscript {
     private static let limit = 200
 
     mutating func apply(_ events: [TwitchChatEvent]) {
+        // Track the rolling window by index during a burst. Compact once
+        // instead of shifting the full array and scanning for every message.
+        guard !events.isEmpty else { return }
+        var ids = Set(messages.map(\.id)), start = 0
         for event in events {
             switch event {
             case .message(let message):
-                guard !messages.contains(where: { $0.id == message.id }) else { continue }
+                guard ids.insert(message.id).inserted else { continue }
                 messages.append(message)
-                if messages.count > Self.limit { messages.removeFirst(messages.count - Self.limit) }
+                if messages.count - start > Self.limit {
+                    ids.remove(messages[start].id); start += 1
+                }
             case .removeMessage(let id):
+                guard ids.remove(id) != nil else { continue }
+                if start > 0 { messages.removeFirst(start); start = 0 }
                 messages.removeAll { $0.id == id }
             case .clear(let login):
+                if start > 0 { messages.removeFirst(start); start = 0 }
                 if let login { messages.removeAll { $0.login == login } }
                 else { messages.removeAll() }
+                ids = Set(messages.map(\.id))
             default: break
             }
         }
+        if start > 0 { messages.removeFirst(start) }
     }
 }
 
@@ -200,6 +211,50 @@ struct TwitchChatTimeline {
                 }
             })
             if held?.messages.isEmpty == true { resume() }
+        }
+    }
+}
+
+// One bounded FIFO between the socket parser and SwiftUI. Only wake the
+// consumer when there is work; the coalescing interval limits view commits,
+// not the number of messages retained or the order of moderation events.
+actor TwitchChatBatchBuffer {
+    static let capacity = 512
+    static let interval: UInt64 = 75_000_000
+    private let notifications: AsyncStream<Void>
+    private let signal: AsyncStream<Void>.Continuation
+    private var pending: [TwitchChatEvent] = []
+
+    init() {
+        let pair = AsyncStream<Void>.makeStream(bufferingPolicy: .bufferingNewest(1))
+        notifications = pair.stream; signal = pair.continuation
+    }
+
+    func enqueue(_ events: [TwitchChatEvent]) async {
+        var cursor = 0
+        while cursor < events.count, !Task.isCancelled {
+            let count = min(Self.capacity - pending.count, events.count - cursor)
+            if count == 0 {
+                // Backpressure only at the memory bound, never discard a
+                // moderation event or enqueue an unbounded main-actor task.
+                do { try await Task.sleep(nanoseconds: Self.interval) } catch { return }
+                continue
+            }
+            pending.append(contentsOf: events[cursor..<(cursor + count)])
+            cursor += count
+            signal.yield(())
+        }
+    }
+
+    func finish() { signal.finish() }
+
+    func deliver(_ publish: @escaping @MainActor @Sendable ([TwitchChatEvent]) -> Void) async {
+        for await _ in notifications {
+            do { try await Task.sleep(nanoseconds: Self.interval) } catch { return }
+            guard !Task.isCancelled else { return }
+            let batch = pending
+            pending.removeAll(keepingCapacity: true)
+            if !batch.isEmpty { await publish(batch) }
         }
     }
 }

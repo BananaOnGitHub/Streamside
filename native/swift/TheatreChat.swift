@@ -88,6 +88,22 @@ private struct FirstChatterHighlight: ViewModifier {
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .background(Color.purple.opacity(0.13), in: shape)
                 .overlay { shape.strokeBorder(Color.purple.opacity(contrast == .increased ? 0.9 : 0.55), lineWidth: contrast == .increased ? 2 : 1).allowsHitTesting(false) }
+                .overlay(alignment: .topTrailing) {
+                    // Up points along the outward normal of the upper-right
+                    // corner's 45° bisector. The badge sits across that fillet.
+                    Text("#1")
+                        .font(.system(size: 10, weight: .heavy, design: .rounded))
+                        .foregroundStyle(.white)
+                        .padding(.horizontal, 4).padding(.vertical, 2)
+                        .background(Color.purple, in: RoundedRectangle(cornerRadius: 4))
+                        .rotationEffect(.degrees(45))
+                        .frame(width: 24, height: 24)
+                        .offset(x: 9, y: -9)
+                        .accessibilityIdentifier("chat.first-message-badge")
+                        .accessibilityLabel("First message")
+                        .allowsHitTesting(false)
+                }
+                .padding(.top, 10)
                 .accessibilityElement(children: .contain)
                 .accessibilityLabel("First-time chatter")
                 .accessibilityIdentifier("chat.first-time-chatter")
@@ -110,6 +126,7 @@ struct StreamChatTranscript: View {
     var artworkActive = false
     @Environment(\.colorScheme) private var colorScheme
     @State private var visibleRowIDs = Set<String>()
+    @State private var richParts = ChatRichTextMemo()
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @GestureState private var legacyDragging = false
@@ -144,7 +161,6 @@ struct StreamChatTranscript: View {
         .onChange(of: catalogue) { _ in updateArtwork() }
         .onChange(of: catalogueReady) { _ in updateArtwork() }
         .onChange(of: colorScheme) { _ in updateArtwork() }
-        .onChange(of: timeline.messages) { _ in updateArtwork() }
         .onChange(of: artworkActive) { _ in updateArtwork() }
     }
 
@@ -153,6 +169,7 @@ struct StreamChatTranscript: View {
             transcriptScroll(measureBottom: false)
                 .onScrollTargetVisibilityChange(idType: String.self, threshold: 0.1) { visibleRows in
                     let visible = Set(visibleRows)
+                    guard visible != visibleRowIDs else { return }
                     visibleRowIDs = visible
                     updateArtwork()
                     requestAvatars(timeline.messages.reversed().compactMap {
@@ -181,6 +198,7 @@ struct StreamChatTranscript: View {
                     requestRecentAvatars()
                     updateArtwork()
                 }
+                .onChange(of: timeline.messages) { _ in updateArtwork() }
                 .onChange(of: followTarget) { _ in
                     scrollToBottom(reader)
                     requestRecentAvatars()
@@ -191,8 +209,8 @@ struct StreamChatTranscript: View {
 
     private func transcriptScroll(measureBottom: Bool) -> some View {
         ScrollView {
-            // The transcript is bounded. Measure all rows so the bottom
-            // offset is exact even when none of the newest rows are visible.
+            // Modern scroll positions follow the semantic bottom edge.
+            // The legacy geometry fallback retains exact eager measurement.
             rows(measureBottom: measureBottom)
                 .padding(.horizontal, 14)
                 .padding(.vertical, 4)
@@ -211,7 +229,9 @@ struct StreamChatTranscript: View {
 
     @ViewBuilder private func rows(measureBottom: Bool) -> some View {
         if #available(iOS 18.0, *) {
-            messageStack(measureBottom: measureBottom).scrollTargetLayout()
+            LazyVStack(alignment: .leading, spacing: 5) {
+                messageRows
+            }.scrollTargetLayout()
         } else {
             messageStack(measureBottom: measureBottom)
         }
@@ -219,18 +239,22 @@ struct StreamChatTranscript: View {
 
     private func messageStack(measureBottom: Bool) -> some View {
         VStack(alignment: .leading, spacing: 5) {
-            ForEach(timeline.messages) { message in
-                VStack(alignment: .leading, spacing: 5) {
-                    if message.id == timeline.firstNewMessageID { unreadMarker }
-                    row(message)
-                        .modifier(FirstChatterHighlight(active: message.isFirstMessage))
-                }
-                .id(message.id)
-            }
+            messageRows
             if measureBottom {
                 Color.clear.frame(height: 1).id(ChatBottomEdge.target)
                     .accessibilityHidden(true)
             }
+        }
+    }
+
+    private var messageRows: some View {
+        ForEach(timeline.messages) { message in
+            VStack(alignment: .leading, spacing: 5) {
+                if message.id == timeline.firstNewMessageID { unreadMarker }
+                row(message)
+                    .modifier(FirstChatterHighlight(active: message.isFirstMessage))
+            }
+            .id(message.id)
         }
     }
 
@@ -251,7 +275,7 @@ struct StreamChatTranscript: View {
             rows = timeline.messages.filter { visibleRowIDs.contains($0.id) }
         } else { rows = Array(timeline.messages.suffix(24)) }
         requestArtwork(rows.reversed().flatMap {
-            ChatRichText.parts($0, catalogue: catalogue, dark: colorScheme == .dark).compactMap(\.artwork)
+            richParts.parts($0, catalogue: catalogue, dark: colorScheme == .dark).compactMap(\.artwork)
         })
     }
 
@@ -311,7 +335,7 @@ struct StreamChatTranscript: View {
         let author = Text(verbatim: message.author).bold().foregroundColor(color)
         return HStack(alignment: .top, spacing: 6) {
             avatar(message.userID.flatMap { avatars[$0] })
-            let parts = ChatRichText.parts(message, catalogue: catalogue, dark: colorScheme == .dark)
+            let parts = richParts.parts(message, catalogue: catalogue, dark: colorScheme == .dark)
             if message.bits > 0 && !catalogueReady {
                 // Until themed metadata arrives we cannot identify a cheer
                 // token reliably. Keep normal chat live, reserve a neutral
@@ -372,21 +396,14 @@ private struct ChatLiveScrollPosition: ViewModifier {
     let pause: () -> Void
     let resume: () -> Void
     @State private var position = ScrollPosition(idType: String.self, edge: .bottom)
-    @State private var latestOffset: CGFloat?
     @State private var userScrolling = false
 
     func body(content: Content) -> some View {
         content
-            .scrollPosition($position)
+            .scrollPosition($position, anchor: .bottom)
             .defaultScrollAnchor(.bottom, for: .initialOffset)
             .defaultScrollAnchor(followTarget == nil ? nil : .bottom, for: .sizeChanges)
-            .onScrollGeometryChange(for: CGFloat.self, of: Self.bottomOffset) { _, offset in
-                latestOffset = offset
-                follow(offset)
-            }
-            .onChange(of: followTarget) { _, _ in
-                if let latestOffset { follow(latestOffset) }
-            }
+            .onChange(of: followTarget) { _, _ in follow() }
             .onScrollPhaseChange { _, phase, context in
                 if phase == .interacting {
                     userScrolling = true
@@ -394,7 +411,8 @@ private struct ChatLiveScrollPosition: ViewModifier {
                 } else if phase == .idle, userScrolling {
                     userScrolling = false
                     let geometry = context.geometry
-                    if Self.bottomOffset(geometry) - geometry.contentOffset.y <= bottomTolerance { resume() }
+                    if followTarget != nil { follow() }
+                    else if Self.bottomOffset(geometry) - geometry.contentOffset.y <= bottomTolerance { resume() }
                 }
             }
     }
@@ -404,11 +422,11 @@ private struct ChatLiveScrollPosition: ViewModifier {
             geometry.contentSize.height + geometry.contentInsets.bottom - geometry.containerSize.height)
     }
 
-    private func follow(_ offset: CGFloat) {
+    private func follow() {
         guard followTarget != nil, !userScrolling else { return }
         var transaction = Transaction(animation: nil)
         transaction.disablesAnimations = true
-        withTransaction(transaction) { position.scrollTo(y: offset) }
+        withTransaction(transaction) { position.scrollTo(edge: .bottom) }
     }
 }
 

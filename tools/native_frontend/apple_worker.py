@@ -69,6 +69,8 @@ def main():
         raise ValueError('Rich chat parser validation missing')
     if 'PASS: read-only chat parsing' not in info['model_tests']:
         raise ValueError('Read-only chat parser validation missing')
+    if 'PASS: bounded burst delivery' not in info['model_tests'] or 'PASS: theatre zoom focal geometry' not in info['model_tests']:
+        raise ValueError('Chat burst delivery or theatre zoom model validation missing')
     if 'PASS: per-channel quality persistence' not in info['model_tests']:
         raise ValueError('Per-channel quality/account avatar model evidence missing')
     if 'PASS: local test data' not in info['model_tests']:

@@ -169,3 +169,27 @@ enum ChatRichText {
         return result
     }
 }
+
+// Rich tokens are independent of layout, avatar arrival and animated images.
+// Memoize only rich messages, bounded to the two retained 200-row windows.
+@MainActor final class ChatRichTextMemo {
+    private struct Entry {
+        let message: TwitchChatMessage
+        let dark: Bool
+        let catalogue: ChatCheerCatalogue?
+        let parts: [ChatRichText.Part]
+    }
+    private var entries: [String: Entry] = [:]
+
+    func parts(_ message: TwitchChatMessage, catalogue: ChatCheerCatalogue, dark: Bool) -> [ChatRichText.Part] {
+        guard !message.emotes.isEmpty || message.bits > 0 else { return [.text(message.body)] }
+        let themed = message.bits > 0 ? catalogue : nil
+        if let entry = entries[message.id], entry.message == message, entry.dark == dark, entry.catalogue == themed {
+            return entry.parts
+        }
+        let parts = ChatRichText.parts(message, catalogue: catalogue, dark: dark)
+        if entries.count >= 400 { entries.removeAll(keepingCapacity: true) }
+        entries[message.id] = Entry(message: message, dark: dark, catalogue: themed, parts: parts)
+        return parts
+    }
+}

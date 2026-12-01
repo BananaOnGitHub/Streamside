@@ -252,9 +252,19 @@ final class PlayerInputTests: XCTestCase {
         let finish = chat.coordinate(withNormalizedOffset: CGVector(dx: 0.82, dy: 0.84))
         start.press(forDuration: 0.08, thenDragTo: finish)
         func awayFromLiveEdge() -> Bool {
-            guard last.exists else { return false }
-            let frame = last.frame
-            return !frame.isEmpty && frame.minY >= initialViewport.maxY
+            // A lazy transcript may release the offscreen last row entirely.
+            // Require a visible earlier message as well, not merely absence.
+            let viewport = chat.frame
+            if last.exists {
+                let frame = last.frame
+                if !frame.isEmpty { return frame.minY >= viewport.maxY }
+            }
+            let earlier = chat.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@ AND label != %@",
+                "Reader: Message ", "Reader: Message 60")).allElementsBoundByIndex
+            return earlier.contains { row in
+                let frame = row.frame
+                return !frame.isEmpty && viewport.intersects(frame)
+            }
         }
         let scrolled = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
             awayFromLiveEdge()
@@ -313,6 +323,10 @@ final class PlayerInputTests: XCTestCase {
         XCTAssertTrue(highlight.waitForExistence(timeout: 5))
         let firstMessage = app.staticTexts["Reader: Message 65"]
         XCTAssertTrue(firstMessage.exists, "Highlight must not replace the message text")
+        let badge = app.descendants(matching: .any)["chat.first-message-badge"].firstMatch
+        XCTAssertTrue(badge.waitForExistence(timeout: 5), "First-time message must display the tilted #1 badge")
+        XCTAssertGreaterThan(badge.frame.midX, highlight.frame.midX)
+        XCTAssertLessThan(badge.frame.midY, firstMessage.frame.midY)
         XCTAssertTrue(chat.frame.contains(firstMessage.frame) && chat.frame.contains(subsequent.frame))
         let screenBounds = app.frame
         guard let screenshot = app.screenshot().image.cgImage else { XCTFail("Missing fixture screenshot"); return }
@@ -325,6 +339,7 @@ final class PlayerInputTests: XCTestCase {
         }
         let difference = zip(colored.prefix(3), ordinary.prefix(3)).map { abs(Int($0.0) - Int($0.1)) }.max() ?? 0
         XCTAssertGreaterThanOrEqual(difference, 9, "The actual row background must stand out; the next message from the same user does not")
+        print("FIRST_CHATTER_BADGE PASS: #1 at the upper-right corner of the marked row")
         print("FIRST_CHATTER_HIGHLIGHT PASS: explicit IRC flag, unchanged message text and distinct rendered row background")
         toggle.tap()
         let expanded = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
@@ -432,6 +447,16 @@ final class PlayerInputTests: XCTestCase {
         XCTAssertEqual(squareAmount.frame, initialAmountFrame)
         XCTAssertEqual(square.frame, initialRow)
         print("CHAT_RICH_TEXT PASS: decoded GIF and PNG, nonsquare inline artwork, accessible original message, pending slots fill without text flash or reflow")
+        app.buttons["Receive burst"].tap()
+        let burstLast = app.staticTexts["Reader: Message 1096"]
+        let burstVisible = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+            guard burstLast.exists else { return false }
+            let frame = burstLast.frame, currentViewport = chat.frame
+            return !frame.isEmpty && currentViewport.contains(frame) && currentViewport.maxY - frame.maxY < 24
+        }, object: nil)
+        XCTAssertEqual(XCTWaiter.wait(for: [burstVisible], timeout: 15), .completed,
+            "A burst of 1024 messages must remain at the actual live edge while the controls and info collapse")
+        print("CHAT_BURST PASS: coalesced 1024 incoming fixture messages while collapsing controls; latest row at live edge")
         print("CHAT_CATCH_UP PASS: read position, unread count, catch-up line, live follow, synchronized info layout, tap keyboard dismissal, and stable composer send")
     }
 
@@ -490,6 +515,30 @@ final class PlayerInputTests: XCTestCase {
                 title.frame.minY >= header.frame.maxY - 1 && status.frame.minY >= title.frame.maxY - 1
         }, object: nil)
         XCTAssertEqual(XCTWaiter.wait(for: [restoredHeader], timeout: 5), .completed)
+        let unzoomed = canvas.frame
+        let samplePoint = CGPoint(x: unzoomed.minX + unzoomed.width * 0.04, y: unzoomed.midY)
+        guard let before = app.screenshot().image.cgImage,
+              let fullPixel = screenPixel(samplePoint, bounds: app.frame, image: before) else {
+            XCTFail("Missing full-size video edge sample"); return
+        }
+        XCTAssertGreaterThan(fullPixel[0], 200); XCTAssertGreaterThan(fullPixel[1], 200)
+        XCTAssertLessThan(fullPixel[2], 100, "The full-size edge patch must be yellow before pinching")
+        canvas.pinch(withScale: 2.5, velocity: 2)
+        let zoomed = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+            guard let text = canvas.value as? String, let scale = Double(text.dropLast()) else { return false }
+            return scale > 1.4 && scale <= 4
+        }, object: nil)
+        XCTAssertEqual(XCTWaiter.wait(for: [zoomed], timeout: 10), .completed,
+            "A real pinch on the theatre must zoom the video and preserve its hit surface")
+        XCTAssertEqual(canvas.frame.width, unzoomed.width, accuracy: 1)
+        XCTAssertEqual(canvas.frame.height, unzoomed.height, accuracy: 1)
+        guard let after = app.screenshot().image.cgImage,
+              let croppedPixel = screenPixel(samplePoint, bounds: app.frame, image: after) else {
+            XCTFail("Missing zoomed video edge sample"); return
+        }
+        let pixelChange = zip(fullPixel.prefix(3), croppedPixel.prefix(3)).map { abs(Int($0.0) - Int($0.1)) }.max() ?? 0
+        XCTAssertGreaterThan(pixelChange, 35, "Zoom must actually crop the native media's edge patch")
+        wait(ownership, label: "Starts: 1; same surface: yes")
         minimize.tap()
         XCTAssertTrue(mini.waitForExistence(timeout: 5)); XCTAssertTrue(search.waitForExistence(timeout: 5))
         XCTAssertTrue(stop.waitForExistence(timeout: 5), "The X must appear after the dock's arrival animation")
@@ -522,6 +571,8 @@ final class PlayerInputTests: XCTestCase {
         XCTAssertTrue(retainedProfile.waitForExistence(timeout: 5))
         mini.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
         XCTAssertTrue(minimize.waitForExistence(timeout: 5)); assertDismissed(mini)
+        waitValue(canvas, value: "1.00x")
+        print("THEATRE_ZOOM PASS: real pinch, cropped UIKit media, unchanged viewport/player, dock resets zoom")
         XCTAssertTrue(app.staticTexts["Profile preview suspended"].waitForExistence(timeout: 5))
         wait(ownership, label: "Starts: 1; same surface: yes")
         minimize.tap()

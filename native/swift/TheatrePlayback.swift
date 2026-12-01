@@ -4,6 +4,7 @@ import Foundation
 @MainActor
 final class TheatrePlayback: ObservableObject {
     let native: SSNPlayback?
+    let zoom = PlayerZoomState()
     let localTest: LocalTestStream?
     @Published private(set) var contentGate: MarkedContentGate?
     @Published private(set) var qualities: [String] = []

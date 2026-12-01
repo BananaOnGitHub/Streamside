@@ -66,7 +66,7 @@ struct ProfileFixture: UIViewControllerRepresentable {
             guard let navigation else { return }
             let profile = UIHostingController(rootView: ProfileFixtureContent(close: { [weak navigation] in
                 navigation?.closeProfile()
-            }))
+            }, navigationSettled: { [weak navigation] in navigation?.profileIsSettled == true }))
             _ = navigation.openProfile(profile)
         })
         return navigation
@@ -77,13 +77,15 @@ struct ProfileFixture: UIViewControllerRepresentable {
 
 private struct ProfileFixtureContent: View {
     let close: () -> Void
+    let navigationSettled: @MainActor () -> Bool
+    @State private var navigationReady = false
     @StateObject private var model: ChannelProfileModel
     private let images = ChannelImageCache(protocolClasses: [PanelImageFixtureProtocol.self])
     private let clock = StreamClock()
     @State private var openedLink = ""
     @State private var openCount = 0
-    init(close: @escaping () -> Void) {
-        self.close = close
+    init(close: @escaping () -> Void, navigationSettled: @escaping @MainActor () -> Bool) {
+        self.close = close; self.navigationSettled = navigationSettled
         var channel = FollowedChannel(username: "fixture", displayName: "Profile fixture")
         channel.channelID = "123"
         channel.isLive = true
@@ -108,7 +110,16 @@ private struct ProfileFixtureContent: View {
             if !openedLink.isEmpty {
                 Text(openedLink).font(.caption2)
                     .accessibilityIdentifier("profile.opened-link").allowsHitTesting(false)
+            } else if navigationReady {
+                Text("Navigation settled").font(.caption2)
+                    .accessibilityIdentifier("profile.navigation-ready").allowsHitTesting(false)
             }
+        }
+        .task {
+            while !Task.isCancelled, !navigationSettled() {
+                do { try await Task.sleep(nanoseconds: 50_000_000) } catch { return }
+            }
+            if !Task.isCancelled { navigationReady = true }
         }
     }
 }

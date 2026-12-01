@@ -153,9 +153,22 @@ final class PlayerInputTests: XCTestCase {
         XCTAssertTrue(openProfile.waitForExistence(timeout: 5))
         openProfile.tap()
         XCTAssertTrue(app.buttons["Close profile"].waitForExistence(timeout: 5))
-        let edge = app.coordinate(withNormalizedOffset: CGVector(dx: 0.008, dy: 0.42))
-        edge.press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.80, dy: 0.42)))
-        XCTAssertTrue(openProfile.waitForExistence(timeout: 5), "An edge swipe must pop the profile")
+        // Existence of the close button is not proof UIKit has completed
+        // its push. The production navigation owner must admit back gestures.
+        let ready = app.staticTexts["profile.navigation-ready"]
+        XCTAssertTrue(ready.waitForExistence(timeout: 10), "The native profile push must settle")
+        let biography = app.staticTexts["Fixture biography"]
+        XCTAssertTrue(biography.waitForExistence(timeout: 5))
+        // The previous fixed y=0.42 landed on the nested social links rail.
+        // Start at the actual leading edge alongside the plain biography,
+        // outside both the rail and ProfileTabSwipe's 28pt exclusion.
+        let frame = app.frame
+        let y = (biography.frame.midY - frame.minY) / frame.height
+        let edge = app.coordinate(withNormalizedOffset: CGVector(dx: 5 / frame.width, dy: y))
+        edge.press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.80, dy: y)))
+        let popped = XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == true AND hittable == true"), object: openProfile)
+        XCTAssertEqual(XCTWaiter.wait(for: [popped], timeout: 10), .completed, "An edge swipe must pop the profile")
+        assertDismissed(app.buttons["Close profile"])
         app.terminate()
         app.launchArguments = ["--profile", "--profile-relationship-failure"]
         app.launch()

@@ -157,7 +157,7 @@ final class PlayerInputTests: XCTestCase {
         // its push. The production navigation owner must admit back gestures.
         let ready = app.staticTexts["profile.navigation-ready"]
         XCTAssertTrue(ready.waitForExistence(timeout: 10), "The native profile push must settle")
-        XCTAssertEqual(ready.value as? String, "Native edge ready", "Native edge back recognizer must be enabled, with interior pop disabled")
+        XCTAssertEqual(ready.value as? String, "Interactive edge ready", "The actual edge back recognizer must be enabled without competing stock gestures")
         let biography = app.staticTexts["Fixture biography"]
         XCTAssertTrue(biography.waitForExistence(timeout: 5))
         // The previous fixed y=0.42 landed on the nested social links rail.
@@ -165,7 +165,10 @@ final class PlayerInputTests: XCTestCase {
         // outside both the rail and ProfileTabSwipe's 28pt exclusion.
         let frame = app.frame
         let y = (biography.frame.midY - frame.minY) / frame.height
-        let edge = app.coordinate(withNormalizedOffset: CGVector(dx: 5 / frame.width, dy: y))
+        let edge = app.coordinate(withNormalizedOffset: CGVector(dx: 12 / frame.width, dy: y))
+        edge.press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.13, dy: y)))
+        XCTAssertTrue(app.buttons["Close profile"].waitForExistence(timeout: 10), "A short interactive edge drag must cancel back to the profile")
+        XCTAssertFalse(openProfile.isHittable)
         edge.press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.80, dy: y)))
         let popped = XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == true AND hittable == true"), object: openProfile)
         XCTAssertEqual(XCTWaiter.wait(for: [popped], timeout: 10), .completed, "An edge swipe must pop the profile")
@@ -1040,8 +1043,11 @@ final class PlayerInputTests: XCTestCase {
         wait(app.staticTexts["copied-link"], label: "https://www.twitch.tv/fixture_channel")
     }
     private func clearCopiedLink(in app: XCUIApplication) {
-        app.buttons["clear-clipboard"].tap()
-        wait(app.staticTexts["copied-link"], label: "Missing URL")
+        let clear = app.buttons["clear-clipboard"]
+        let hittable = XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == true AND hittable == true"), object: clear)
+        XCTAssertEqual(XCTWaiter.wait(for: [hittable], timeout: 15), .completed)
+        clear.tap()
+        wait(app.staticTexts["copied-link"], label: "Missing URL", timeout: 15)
     }
     private func exercise(plain: Bool) {
         continueAfterFailure = false

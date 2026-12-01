@@ -362,9 +362,14 @@ private struct InputTestContent: View {
             Text("Harness").accessibilityIdentifier("harness-title")
             Toggle("Hold controls open", isOn: $holdOpen).accessibilityIdentifier("hold-controls")
             Button("Change renderer") { media.changedRenderer.toggle(); interact() }.accessibilityIdentifier("resize")
-            Button("Clear clipboard") {
+            Button {
                 UIPasteboard.general.items = []; copied = "Missing URL"
-            }.accessibilityIdentifier("clear-clipboard")
+            } label: {
+                Text("Clear clipboard").frame(maxWidth: .infinity, minHeight: 44)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityIdentifier("clear-clipboard")
             // Exercise the real general pasteboard through system-authorized
             // paste, rather than synchronously fetching its contents on the UI
             // thread. The URL still comes from production Copy / UIKit Share.

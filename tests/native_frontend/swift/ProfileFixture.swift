@@ -71,15 +71,17 @@ struct ProfileFixture: UIViewControllerRepresentable {
         let root = UIHostingController(rootView: AnyView(EmptyView()))
         let navigation = ProfileNavigationController(root: root)
         navigation.loadViewIfNeeded()
-        navigation.interactivePopGestureRecognizer?.addTarget(context.coordinator, action: #selector(Coordinator.observeBack(_:)))
+        navigation.profileBackGesture.addTarget(context.coordinator, action: #selector(Coordinator.observeBack(_:)))
         root.rootView = AnyView(Button("Open fixture profile") { [weak navigation] in
             guard let navigation else { return }
             let profile = UIHostingController(rootView: ProfileFixtureContent(close: { [weak navigation] in
                 navigation?.closeProfile()
             }, navigationSettled: { [weak navigation] in navigation?.profileIsSettled == true },
                 edgeReady: { [weak navigation] in
-                    guard let navigation, let edge = navigation.interactivePopGestureRecognizer,
-                          edge.isEnabled, edge.delegate === navigation else { return false }
+                    guard let navigation else { return false }
+                    let edge = navigation.profileBackGesture
+                    guard edge.isEnabled, edge.delegate === navigation,
+                          navigation.interactivePopGestureRecognizer?.isEnabled != true else { return false }
                     if #available(iOS 26.0, *) { return navigation.interactiveContentPopGestureRecognizer?.isEnabled != true }
                     return true
                 }))
@@ -131,7 +133,7 @@ private struct ProfileFixtureContent: View {
             } else if navigationReady {
                 Text("Navigation settled").font(.caption2)
                     .accessibilityIdentifier("profile.navigation-ready")
-                    .accessibilityValue(edgeReady() ? "Native edge ready" : "Native edge not ready")
+                    .accessibilityValue(edgeReady() ? "Interactive edge ready" : "Interactive edge not ready")
                     .allowsHitTesting(false)
             }
         }

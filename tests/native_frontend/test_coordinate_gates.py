@@ -12,8 +12,8 @@ from controls_ui import EXPECTED, SELECTED_SUITE_FINISHED, SELECTED_SUITE_PASSED
 
 
 class CoordinateGates(unittest.TestCase):
-    names = ['testChatCatchUp', 'testMarkedContentConsent', 'testGlassControls', 'testPlainControls',
-             'testPreviewPanelLayoutAndActions', 'testThumbnailHoldAndTap', 'testChannelProfile', 'testProfilePreviews', 'testMiniPlayerDock']
+    names = ['testMiniPlayerDock', 'testChannelProfile', 'testChatCatchUp', 'testMarkedContentConsent',
+             'testGlassControls', 'testPlainControls', 'testPreviewPanelLayoutAndActions', 'testThumbnailHoldAndTap', 'testProfilePreviews']
     markers = {
         'testMiniPlayerDock': ['MINI_PLAYER_DOCK', 'PROFILE_RETAINED_PLAYBACK', 'THEATRE_ZOOM'],
         'testChannelProfile': ['CHANNEL_PROFILE_UI'],
@@ -83,7 +83,7 @@ class CoordinateGates(unittest.TestCase):
         self.assertEqual(selections, self.names)
         bundles = [args[args.index('-resultBundlePath') + 1] for args, _ in tests]
         self.assertEqual(len(set(bundles)), 9)
-        self.assertEqual([opts['timeout'] for _, opts in tests], [300, 600, 450, 450, 600, 300, 300, 300, 300])
+        self.assertEqual([opts['timeout'] for _, opts in tests], [300, 300, 300, 600, 450, 450, 600, 300, 300])
         self.assertTrue(all(opts['finalization'] == (SELECTED_SUITE_FINISHED, 240) for _, opts in tests))
         for name, (_, opts) in zip(self.names, tests):
             pattern, seconds = opts['startup']
@@ -108,12 +108,12 @@ class CoordinateGates(unittest.TestCase):
     def test_failed_gate_exports_its_own_evidence_without_retry_or_later_tests(self):
         calls = self.exercise(fail='testPlainControls')
         tests = [args for args, _ in calls if 'test-without-building' in args]
-        self.assertEqual(len(tests), 4)
+        self.assertEqual(len(tests), self.names.index("testPlainControls") + 1)
         export = next(args for args, _ in calls if 'xcresulttool' in args)
         self.assertEqual(Path(export[export.index('--path') + 1]).name, 'testPlainControls.xcresult')
 
     def test_completed_test_failures_preserve_all_later_gate_evidence_but_reject_build(self):
-        calls = self.exercise(completed_failures=('testChatCatchUp', 'testChannelProfile'))
+        calls = self.exercise(completed_failures=('testChannelProfile', 'testChatCatchUp'))
         tests = [args for args, _ in calls if 'test-without-building' in args]
         self.assertEqual(len(tests), 9)
         self.assertEqual([next(a for a in args if a.startswith('-only-testing:')).rsplit('/', 1)[-1] for args in tests], self.names)
@@ -131,11 +131,12 @@ class CoordinateGates(unittest.TestCase):
         ])
         bundles = [Path(args[args.index('-resultBundlePath') + 1]).name for args in tests]
         self.assertEqual(len(set(bundles)), 10)
-        self.assertEqual(bundles[1:3], ['testMarkedContentConsent.xcresult', 'testMarkedContentConsent-startup-recovery.xcresult'])
+        index = self.names.index('testMarkedContentConsent')
+        self.assertEqual(bundles[index:index+2], ['testMarkedContentConsent.xcresult', 'testMarkedContentConsent-startup-recovery.xcresult'])
 
     def test_second_startup_stall_fails_without_another_reboot(self):
         calls = self.exercise(startup_stalls={'testMarkedContentConsent': ['', '']}, expect_startup_failure=True)
-        self.assertEqual(sum('test-without-building' in args for args, _ in calls), 3)
+        self.assertEqual(sum('test-without-building' in args for args, _ in calls), self.names.index('testMarkedContentConsent') + 2)
         self.assertEqual(sum('bootstatus' in args for args, _ in calls), 1)
         export = next(args for args, _ in calls if 'xcresulttool' in args)
         self.assertEqual(Path(export[export.index('--path') + 1]).name, 'testMarkedContentConsent-startup-recovery.xcresult')
@@ -144,7 +145,7 @@ class CoordinateGates(unittest.TestCase):
         calls = self.exercise(startup_stalls={
             'testMarkedContentConsent': ["Test Suite 'Selected tests' started at 2026-11-20 08:12:46.650.\n"]
         }, expect_startup_failure=True)
-        self.assertEqual(sum('test-without-building' in args for args, _ in calls), 2)
+        self.assertEqual(sum('test-without-building' in args for args, _ in calls), self.names.index('testMarkedContentConsent') + 1)
         self.assertFalse(any('simctl' in args for args, _ in calls))
 
     def test_pass_marker_without_actual_test_count_is_rejected(self):

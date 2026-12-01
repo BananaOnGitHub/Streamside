@@ -127,8 +127,10 @@ def run_controls_ui(root, stage, device, run):
           '-destination','id='+device,'-derivedDataPath',str(folder.parent/'DerivedData'),
           '-parallel-testing-enabled','NO','CODE_SIGNING_ALLOWED=NO']
     run(base+['build-for-testing'], label='Build player controls coordinate-test app')
-    names = ['testChatCatchUp', 'testMarkedContentConsent', 'testGlassControls', 'testPlainControls',
-             'testPreviewPanelLayoutAndActions', 'testThumbnailHoldAndTap', 'testChannelProfile', 'testProfilePreviews', 'testMiniPlayerDock']
+    # Validate new theatre zoom and repeated profile regressions first. Each
+    # remaining independent gate is still required for any usable artifact.
+    names = ['testMiniPlayerDock', 'testChannelProfile', 'testChatCatchUp', 'testMarkedContentConsent',
+             'testGlassControls', 'testPlainControls', 'testPreviewPanelLayoutAndActions', 'testThumbnailHoldAndTap', 'testProfilePreviews']
     outputs = []
     completed_failures = []
     failure_root = folder.parent/'failure-attachments'

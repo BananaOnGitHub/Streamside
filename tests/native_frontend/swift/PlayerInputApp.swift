@@ -397,6 +397,7 @@ private struct ChatReadingFixture: View {
     @State private var deliveryPending = false
     @State private var squareLoaded = false
     @State private var burstStarted = false
+    @State private var awayFromLiveEdge = false
     @FocusState private var composerFocused: Bool
     @State private var controlsVisible = true
     @State private var infoProgress = 0.0
@@ -453,6 +454,27 @@ private struct ChatReadingFixture: View {
         squareLoaded ? richArt.merging(squareArt) { _, new in new } : richArt
     }
 
+    // Read the real SwiftUI scroll geometry without interrogating lazy
+    // message rows (which may not exist in a remote AX hierarchy). Only a
+    // threshold crossing changes fixture state; production has no probe.
+    @ViewBuilder private func observeReading<Content: View>(_ content: Content) -> some View {
+        if #available(iOS 18.0, *) {
+            content.onScrollGeometryChange(for: Bool.self) { geometry in
+                let bottom = max(-geometry.contentInsets.top,
+                    geometry.contentSize.height + geometry.contentInsets.bottom - geometry.containerSize.height)
+                return bottom - geometry.contentOffset.y >= 44
+            } action: { _, away in
+                awayFromLiveEdge = away
+            }
+        } else { content }
+    }
+
+    private var readingPosition: String {
+        if timeline.isPaused && awayFromLiveEdge { return "Paused away from live edge" }
+        if !timeline.isPaused && !awayFromLiveEdge { return "Following live edge" }
+        return "Reading position settling"
+    }
+
     var body: some View {
         VStack(spacing: 0) {
             HStack(spacing: 18) {
@@ -496,10 +518,10 @@ private struct ChatReadingFixture: View {
             Text("Fixture stream info").padding(24)
                 .modifier(PlayerInfoReveal(progress: infoProgress, style: .vertical))
                 .accessibilityHidden(!controlsVisible)
-            StreamChatTranscript(timeline: $timeline, statusText: "Waiting for messages…", listening: true,
+            observeReading(StreamChatTranscript(timeline: $timeline, statusText: "Waiting for messages…", listening: true,
                                  avatars: [1: UIImage(systemName: "person.crop.circle.fill")].compactMapValues { $0 },
                                  requestAvatars: { _ in }, dismissKeyboard: { composerFocused = false },
-                                 catalogue: Self.fixtureCatalogue(), artwork: displayedArtwork, artworkActive: true)
+                                 catalogue: Self.fixtureCatalogue(), artwork: displayedArtwork, artworkActive: true))
             ChatComposer(available: true, focus: $composerFocused) { text in
                 guard text == "Hello chat this is a longer fixture message that should wrap onto several lines while keeping the composer compact." else { return .rejected }
                 deliveryPending = true
@@ -512,6 +534,10 @@ private struct ChatReadingFixture: View {
                 return .sent
             }
             .layoutPriority(1)
+        }
+        .overlay(alignment: .topLeading) {
+            Text(readingPosition).font(.system(size: 8))
+                .accessibilityIdentifier("chat.fixture.read-position").allowsHitTesting(false)
         }
     }
 

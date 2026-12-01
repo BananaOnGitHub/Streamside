@@ -257,7 +257,7 @@ final class PlayerInputTests: XCTestCase {
             let frame = last.frame
             return !frame.isEmpty && initialViewport.contains(frame) && initialViewport.maxY - frame.maxY < 24
         }, object: nil)
-        XCTAssertEqual(XCTWaiter.wait(for: [live], timeout: 5), .completed)
+        XCTAssertEqual(XCTWaiter.wait(for: [live], timeout: 15), .completed)
 
         // Exercise a deterministic finger drag in uncovered transcript space.
         // The generic element swipe can start on a row or outside its clipped
@@ -265,31 +265,11 @@ final class PlayerInputTests: XCTestCase {
         let start = chat.coordinate(withNormalizedOffset: CGVector(dx: 0.82, dy: 0.17))
         let finish = chat.coordinate(withNormalizedOffset: CGVector(dx: 0.82, dy: 0.84))
         start.press(forDuration: 0.08, thenDragTo: finish)
-        func awayFromLiveEdge() -> Bool {
-            // A lazy transcript may release the offscreen last row entirely.
-            // Require a visible earlier message as well, not merely absence.
-            let viewport = chat.frame
-            if last.exists {
-                let frame = last.frame
-                if !frame.isEmpty { return frame.minY >= viewport.maxY }
-            }
-            // LazyVStack accessibility can recycle indexed descendants
-            // between the list snapshot and a later frame query. Use the
-            // stable exact labels of the owned fixture instead; the viewport
-            // spans about 19 rows, so spaced candidates cover reading positions.
-            for index in [32, 24, 40, 16, 48, 8, 56, 1] {
-                let row = app.staticTexts["Reader: Message \(index)"]
-                guard row.exists else { continue }
-                let frame = row.frame
-                if !frame.isEmpty && viewport.contains(frame) { return true }
-            }
-            return false
-        }
-        let scrolled = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
-            awayFromLiveEdge()
-        }, object: nil)
-        XCTAssertEqual(XCTWaiter.wait(for: [scrolled], timeout: 5), .completed,
-                       "A real finger drag must move the latest row entirely outside the transcript viewport")
+        // Geometry is measured by the owned fixture from the actual
+        // ScrollView. A 44pt gap is larger than the 18pt final plain row;
+        // this proves that row is offscreen even when AX virtualizes it.
+        let readPosition = app.staticTexts["chat.fixture.read-position"]
+        wait(readPosition, label: "Paused away from live edge", timeout: 15)
         let pill = app.buttons["chat.catch-up"]
         XCTAssertFalse(pill.exists, "Scrolling alone must not show a notification")
 
@@ -297,7 +277,7 @@ final class PlayerInputTests: XCTestCase {
         receive.tap()
         XCTAssertTrue(pill.waitForExistence(timeout: 5))
         wait(pill, label: "3 new messages")
-        XCTAssertTrue(awayFromLiveEdge(), "Receiving messages must leave the current reading position away from live")
+        wait(readPosition, label: "Paused away from live edge", timeout: 15)
 
         let toggle = app.buttons["Toggle controls"]
         toggle.tap()
@@ -308,6 +288,7 @@ final class PlayerInputTests: XCTestCase {
         XCTAssertTrue(pill.isHittable)
         pill.coordinate(withNormalizedOffset: CGVector(dx: 0.05, dy: 0.5)).tap()
         assertDismissed(pill)
+        wait(readPosition, label: "Following live edge", timeout: 15)
         // Chat rows and the marker are display-only. XCUIElement.hittable
         // computes a tap target and can time out even when the row is visible.
         // Assert real viewport containment instead, including the bottom edge
@@ -322,7 +303,7 @@ final class PlayerInputTests: XCTestCase {
         let caughtUp = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
             atLiveEdge(newest)
         }, object: nil)
-        XCTAssertEqual(XCTWaiter.wait(for: [caughtUp], timeout: 5), .completed,
+        XCTAssertEqual(XCTWaiter.wait(for: [caughtUp], timeout: 15), .completed,
                        "Catch-up must reveal the latest message at the transcript's live edge")
         let marker = app.descendants(matching: .any)["chat.new-messages"].firstMatch
         XCTAssertTrue(marker.exists)

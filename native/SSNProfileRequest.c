@@ -197,7 +197,7 @@ id ssn_profile_request(id channel,unsigned operation,id setting) {
         const void *s=enum_value_type("$s16TwitchGraphQLAPI22StoryFeatureCapabilityOMa",&p,&w),*v=enum_value_type("$s16TwitchGraphQLAPI10VideoCodecOMa",&p,&w);
         Response sa=s&&array?array(0,s):(Response){0},va=v&&array?array(0,v):(Response){0};
         if(sa.state||va.state||!none_value(dlsym(RTLD_DEFAULT,"$sSbN"),1,&flag)||!none_value(sa.value,8,&stories)||!none_value(va.value,8,&codecs)||!none_value(string_type,16,&country)||!viewer_state_enabled(&viewer)) { destroy(&name,string_type);return nil; }
-        ProfileInit make=(void*)ssn_resolve("$s16TwitchGraphQLAPI29ProfileInfoFromChannelIDQueryC9channelID24includeIsParticipatingDJ17storyCapabilities0K18CollaborationCount15supportedCodecs0kG12SafetyStatus11countryCode0K11ViewerStateACSS_9ApolloAPI0B10QLNullableOySbGANySayAL0B6QLEnumOyAA22StoryFeatureCapabilityOGGGAoNySayAQyAA10VideoCodecOGGGAoNySSGAOtcfC");if(make)query=make(name.a,name.b,flag,stories,flag,codecs,flag,country.a,country.b,viewer,op->q);
+        ProfileInit make=(void*)ssn_resolve("$s16TwitchGraphQLAPI29ProfileInfoFromChannelIDQueryC9channelID24includeIsParticipatingDJ17storyCapabilities0K18CollaborationCount15supportedCodecs11countryCode0K11ViewerStateACSS_9ApolloAPI0B10QLNullableOySbGAMySayAK0B6QLEnumOyAA22StoryFeatureCapabilityOGGGAnMySayAPyAA10VideoCodecOGGGAMySSGANtcfC");if(make)query=make(name.a,name.b,flag,stories,flag,codecs,country.a,country.b,viewer,op->q);
     } else if(operation==1) {
         LabelsQueryInit make=(void*)ssn_resolve("$s16TwitchGraphQLAPI23UserFollowingStateQueryC6userIDACSS_tcfC");if(make)query=make(name.a,name.b,op->q);
     } else {

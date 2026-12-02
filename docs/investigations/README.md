@@ -49,3 +49,5 @@ The pre-cleanup tree, including the separate React Native and diagnostic-runtime
 - [Native-only branch and artifact cleanup](SWIFTUI_NATIVE_ONLY_CLEANUP.md)
 
 - [Twitch 32.2 native frontend port](SWIFTUI_TWITCH_32_2_PORT.md)
+
+- [Twitch 32.3 native frontend port](SWIFTUI_TWITCH_32_3_PORT.md)

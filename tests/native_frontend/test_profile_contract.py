@@ -24,16 +24,16 @@ class ProfileContract(unittest.TestCase):
         u=self.machine('TwitchGraphQLAPI');allocated=0x4000100;metatype=0x4000500
         for index,arg in enumerate([11,22,33,44,55,66,77]):u.reg_write(UC_ARM64_REG_X0+index,arg)
         u.reg_write(UC_ARM64_REG_X0+7,88)
-        u.mem_write(u.reg_read(UC_ARM64_REG_SP),struct.pack("<2Q",99,111))
+        u.mem_write(u.reg_read(UC_ARM64_REG_SP),struct.pack("<Q",99))
         u.reg_write(UC_ARM64_REG_X20,metatype);calls=[]
         def hook(vm,pc,size,unused):
-            if pc==0xa83f6c:
+            if pc==0xa7f7a4:
                 calls.append([vm.reg_read(UC_ARM64_REG_X0+i) for i in range(3)])
                 vm.reg_write(UC_ARM64_REG_X0,allocated);vm.reg_write(UC_ARM64_REG_PC,vm.reg_read(UC_ARM64_REG_X30))
-        u.hook_add(UC_HOOK_CODE,hook);u.emu_start(0x6f4b38,0x4200000,count=100)
-        self.assertEqual(calls,[[metatype,89,7]])
+        u.hook_add(UC_HOOK_CODE,hook);u.emu_start(0x6f0540,0x4200000,count=100)
+        self.assertEqual(calls,[[metatype,81,7]])
         self.assertEqual(struct.unpack('<2Q',u.mem_read(allocated+16,16)),(11,22))
-        for offset,value,width in [(32,33,1),(40,44,8),(48,55,1),(56,66,8),(64,77,1),(72,88,8),(80,99,8),(88,111,1)]:
+        for offset,value,width in [(32,33,1),(40,44,8),(48,55,1),(56,66,8),(64,77,8),(72,88,8),(80,99,1)]:
             self.assertEqual(int.from_bytes(u.mem_read(allocated+offset,width),'little'),value)
         self.assertEqual(u.reg_read(UC_ARM64_REG_X0),allocated)
     def test_actual_nullable_initializer_delegates_to_payload_value_witness(self):
@@ -126,9 +126,9 @@ class ProfileContract(unittest.TestCase):
         getter = self.plan['abi']['_$s16TwitchGraphQLAPI19ProfileInfoFragmentV5PanelV6__data9ApolloAPI8DataDictVvg']['address']
         vm = self.machine(image)
         vm.emu_start(metadata, 0x4200000, count=12)
-        self.assertEqual((vm.reg_read(UC_ARM64_REG_X0), vm.reg_read(UC_ARM64_REG_X1)), (0xD89610, 0))
+        self.assertEqual((vm.reg_read(UC_ARM64_REG_X0), vm.reg_read(UC_ARM64_REG_X1)), (0xD85470, 0))
         return_data = 0x4000180
         vm.reg_write(UC_ARM64_REG_X0, return_data)
-        vm.emu_start(getter, 0x206540, count=2)
-        self.assertEqual(vm.reg_read(UC_ARM64_REG_PC), 0x206540)
+        vm.emu_start(getter, 0x205700, count=2)
+        self.assertEqual(vm.reg_read(UC_ARM64_REG_PC), 0x205700)
         self.assertEqual(vm.reg_read(UC_ARM64_REG_X0), return_data)

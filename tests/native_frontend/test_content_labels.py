@@ -26,7 +26,7 @@ class ContentLabelsContract(unittest.TestCase):
         u.reg_write(UC_ARM64_REG_X0,11);u.reg_write(UC_ARM64_REG_X1,22);u.reg_write(UC_ARM64_REG_X20,0x1000400)
         observed=[]
         def hook(vm,pc,size,unused):
-            if pc==0xa83f6c:
+            if pc==0xa7f7a4:
                 observed.append([vm.reg_read(r) for r in [UC_ARM64_REG_X0,UC_ARM64_REG_X1,UC_ARM64_REG_X2]])
                 vm.reg_write(UC_ARM64_REG_X0,allocated);vm.reg_write(UC_ARM64_REG_PC,vm.reg_read(UC_ARM64_REG_X30))
         u.hook_add(UC_HOOK_CODE,hook)
@@ -36,7 +36,7 @@ class ContentLabelsContract(unittest.TestCase):
         self.assertEqual(bytes(u.mem_read(allocated+16,16)),struct.pack('<QQ',11,22))
 
     def test_actual_label_fields_take_direct_value_and_native_keys(self):
-        for suffix,target,key in [('13localizedNameSSvg',0xf880,b'localizedName'),('9isEnabledSbvg',0x10f3c,b'isEnabled')]:
+        for suffix,target,key in [('13localizedNameSSvg',0xf808,b'localizedName'),('9isEnabledSbvg',0x10ec4,b'isEnabled')]:
             with self.subTest(field=suffix):
                 u=self.machine('TwitchGraphQLAPI');u.reg_write(UC_ARM64_REG_X0,0x1000500);u.reg_write(UC_ARM64_REG_X20,0xdeadbeef)
                 observed=[]

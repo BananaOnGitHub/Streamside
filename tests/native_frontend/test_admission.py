@@ -69,6 +69,23 @@ class AccountAdapterAdmission(unittest.TestCase):
                     plan=copy.deepcopy(self.plan);plan['objc_services'][name][key]=value
                     with self.assertRaises(ValueError):validate_abi(self.images,plan)
 
+    def test_picture_in_picture_category_rejects_changed_abi(self):
+        name='playback_AVPictureInPictureController_initWithIVSPlayerLayer:'
+        self.assertEqual(self.plan['objc_services'][name]['encoding'],'@24@0:8@16')
+        for key,value in [('category','MissingCategory'),('encoding','v16@0:8'),('bytes','00'*16)]:
+            with self.subTest(key=key):
+                plan=copy.deepcopy(self.plan);plan['objc_services'][name][key]=value
+                with self.assertRaises(ValueError):validate_abi(self.images,plan)
+
+    def test_hermes_constructor_chain_reaches_engine_probe(self):
+        from inspect_native_frontend import Image
+        image=Image(self.images['hermesvm'][1])
+        entries={p['name']:p['address'] for p in self.plan['probes']}
+        # Inspected 32.3 runtime implementation -> allocator -> engine constructor.
+        image.probe('Hermes implementation allocation',0x2d5d0,0x19bfdc)
+        image.probe('Hermes engine construction',0x19c04c,entries['hermes_engine'])
+        self.assertEqual(image.ptr(0x2b9958+8),entries['hermes_runtime'])
+
     def test_all_native_adapter_literal_dependencies_are_admitted(self):
         names=set()
         for filename in ['SSNProfileRequest.c','SSNContentLabels.c','SSNAccount.c','SSNFeed.c','SSNPlaybackRequest.c','SSNIntegration.c']:

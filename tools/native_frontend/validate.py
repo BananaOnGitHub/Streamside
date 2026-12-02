@@ -103,8 +103,11 @@ def validate_abi(images,plan):
     for spec in plan.get('objc_services',{}).values():
         _,data=images[spec['image']]
         image=Image(data)
-        classes=image.selected_classes({spec['class_name']})
-        methods=[m for m in classes[0]['methods'] if m['selector']==spec['selector']]
+        if 'category' in spec:
+            entries=image.category_methods('_OBJC_CLASS_$_'+spec['class_name'],spec['category'])
+        else:
+            entries=image.selected_classes({spec['class_name']})[0]['methods']
+        methods=[m for m in entries if m['selector']==spec['selector']]
         if len(methods)!=1 or methods[0]['encoding']!=spec['encoding'] or int(methods[0]['address'],16)!=spec['address']:
             raise ValueError('Objective-C account adapter signature/address changed')
         pos=file_offset(data,spec['address'])

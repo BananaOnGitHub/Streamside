@@ -331,6 +331,8 @@ final class PlayerInputTests: XCTestCase {
         XCTAssertGreaterThan(badge.frame.midX, highlight.frame.midX)
         XCTAssertLessThan(badge.frame.midY, firstMessage.frame.midY)
         XCTAssertTrue(chat.frame.contains(firstMessage.frame) && chat.frame.contains(subsequent.frame))
+        XCTAssertEqual(subsequent.frame.minX, app.frame.minX + 38, accuracy: 2,
+                       "Chat keeps its 14pt leading gutter with the player controls collapsed")
         let screenBounds = app.frame
         guard let screenshot = app.screenshot().image.cgImage else { XCTFail("Missing fixture screenshot"); return }
         // Both messages are short and from the same synthetic user. Sample
@@ -346,9 +348,11 @@ final class PlayerInputTests: XCTestCase {
         print("FIRST_CHATTER_HIGHLIGHT PASS: explicit IRC flag, unchanged message text and distinct rendered row background")
         toggle.tap()
         let expanded = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
-            abs(chat.frame.minY - expandedTop) < 2
+            guard abs(chat.frame.minY - expandedTop) < 2, subsequent.exists else { return false }
+            return abs(subsequent.frame.minX - screenBounds.minX - 38) <= 2
         }, object: nil)
-        XCTAssertEqual(XCTWaiter.wait(for: [expanded], timeout: 5), .completed)
+        XCTAssertEqual(XCTWaiter.wait(for: [expanded], timeout: 15), .completed,
+                       "The controls must expand while keeping the chat text at its original inset")
         let multiline = app.textViews["chat.message-input"]
         let singleLine = app.textFields["chat.message-input"]
         let input = multiline.exists ? multiline : singleLine.exists ? singleLine : app.descendants(matching: .any)["chat.message-input"].firstMatch

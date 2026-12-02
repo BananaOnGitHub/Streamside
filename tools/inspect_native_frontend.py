@@ -171,6 +171,16 @@ class Image(MetadataImage):
         require({c['class'] for c in result.values()} == selected, 'Missing selected class')
         return sorted(result.values(), key=lambda c: c['class'])
 
+    def category_methods(self, class_symbol, category):
+        methods = []
+        for section in ('__objc_catlist', '__objc_catlist2'):
+            start, size = self.sections.get(section, (0, 0))
+            for p in range(start, start + size, 8):
+                entry = self.ptr(p)
+                if self.ptr(entry + 8) == class_symbol and self.text(self.ptr(entry)) == category:
+                    methods.extend(self.method_list(self.ptr(entry + 16)))
+        return methods
+
     def instruction(self, at):
         return self.unpack('<I', at)[0]
 

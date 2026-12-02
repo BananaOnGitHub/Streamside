@@ -89,14 +89,13 @@ private struct FirstChatterHighlight: ViewModifier {
                 .background(Color.purple.opacity(0.13), in: shape)
                 .overlay { shape.strokeBorder(Color.purple.opacity(contrast == .increased ? 0.9 : 0.55), lineWidth: contrast == .increased ? 2 : 1).allowsHitTesting(false) }
                 .overlay(alignment: .topTrailing) {
-                    // Up points along the outward normal of the upper-right
-                    // corner's 45° bisector. The badge sits across that fillet.
+                    // Let the badge straddle the upper-right corner.
                     Text("#1")
                         .font(.system(size: 10, weight: .heavy, design: .rounded))
                         .foregroundStyle(.white)
                         .padding(.horizontal, 4).padding(.vertical, 2)
                         .background(Color.purple, in: RoundedRectangle(cornerRadius: 4))
-                        .rotationEffect(.degrees(45))
+                        .rotationEffect(.degrees(20))
                         .frame(width: 24, height: 24)
                         .offset(x: 9, y: -9)
                         .accessibilityIdentifier("chat.first-message-badge")
@@ -167,6 +166,7 @@ struct StreamChatTranscript: View {
     @ViewBuilder private var trackedScroll: some View {
         if #available(iOS 18.0, *) {
             transcriptScroll(measureBottom: false)
+                .contentMargins(.trailing, 14, for: .scrollContent)
                 .onScrollTargetVisibilityChange(idType: String.self, threshold: 0.1) { visibleRows in
                     let visible = Set(visibleRows)
                     guard visible != visibleRowIDs else { return }
@@ -178,6 +178,10 @@ struct StreamChatTranscript: View {
                 }
                 .modifier(ChatLiveScrollPosition(followTarget: followTarget, bottomTolerance: bottomTolerance,
                                                  pause: { timeline.pause() }, resume: { timeline.resume() }))
+                // The avatar gutter belongs to the viewport and stays put
+                // when SwiftUI repositions the lazy content during a resize.
+                .clipped()
+                .padding(.leading, 14)
         } else {
             ScrollViewReader { reader in
                 GeometryReader { viewport in
@@ -212,7 +216,8 @@ struct StreamChatTranscript: View {
             // Modern scroll positions follow the semantic bottom edge.
             // The legacy geometry fallback retains exact eager measurement.
             rows(measureBottom: measureBottom)
-                .padding(.horizontal, 14)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.horizontal, measureBottom ? 14 : 0)
                 .padding(.vertical, 4)
                 .background {
                     if measureBottom {
@@ -400,7 +405,7 @@ private struct ChatLiveScrollPosition: ViewModifier {
 
     func body(content: Content) -> some View {
         content
-            .scrollPosition($position, anchor: .bottom)
+            .scrollPosition($position)
             .defaultScrollAnchor(.bottom, for: .initialOffset)
             .defaultScrollAnchor(followTarget == nil ? nil : .bottom, for: .sizeChanges)
             .onChange(of: followTarget) { _, _ in follow() }

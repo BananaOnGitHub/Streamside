@@ -1,3 +1,4 @@
+#import <AVKit/AVKit.h>
 /* Synthetic IVS/GraphQL doubles exercise the production facade's lifetime on
  * real UIKit. This does NOT test the donor, entitlement or actual video/audio. */
 #import <UIKit/UIKit.h>
@@ -204,6 +205,33 @@ static void waitUntil(BOOL (^condition)(void),NSTimeInterval deadline,void (^com
     if(NSProcessInfo.processInfo.systemUptime>=deadline) { completion(NO);return; }
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW,50000000),dispatch_get_main_queue(),^{waitUntil(condition,deadline,completion);});
 }
+// Simulate AVKit's delegate handoff on the simulator, where the real system
+// floating window and IVS category are unavailable.
+@interface FixturePictureInPicture : NSObject
+@property(nonatomic,assign) id<AVPictureInPictureControllerDelegate> delegate;
+@property(nonatomic,getter=isPictureInPictureActive) BOOL pictureInPictureActive;
+@property(nonatomic) BOOL canStartPictureInPictureAutomaticallyFromInline;
+@property(nonatomic) unsigned stops;
+@end
+@implementation FixturePictureInPicture
+- (void)stopPictureInPicture {
+    self.stops++;
+    self.pictureInPictureActive=NO;
+    [self.delegate pictureInPictureControllerDidStopPictureInPicture:(AVPictureInPictureController *)self];
+}
+@end
+
+@interface FixturePlayback : SSNPlayback
+@property(nonatomic,assign) FixturePictureInPicture *fixturePictureInPicture;
+@end
+@implementation FixturePlayback
+- (AVPictureInPictureController *)newPictureInPictureController {
+    FixturePictureInPicture *controller=[FixturePictureInPicture new];
+    self.fixturePictureInPicture=controller;
+    return (AVPictureInPictureController *)controller;
+}
+@end
+
 @interface PlaybackTestDelegate : UIResponder <UIApplicationDelegate> {
     SSNPlayback *_playback;
     NSString *_originalCategory,*_originalMode;
@@ -241,7 +269,7 @@ static void waitUntil(BOOL (^condition)(void),NSTimeInterval deadline,void (^com
         [self record:@"pending_consent_promotion" passed:pendingPromotion&&!waiting.isMuted&&waiting.phase==0&&created==0&&requests==0&&activationCalls==0&&[audio.category isEqual:self->_originalCategory]];
         [waiting stop];[waiting release];
         [NSUserDefaults.standardUserDefaults removeObjectForKey:@"dev.streamside.player.lowLatency"];
-        self->_playback=[[SSNPlayback alloc] initWithChannel:@"synthetic_channel" preview:YES];
+        self->_playback=[[FixturePlayback alloc] initWithChannel:@"synthetic_channel" preview:YES];
         self->_playback.muted=NO;[self->_playback start];
         waitPlaying(self->_playback,1,NSProcessInfo.processInfo.systemUptime+10,^(BOOL observed){[self initial:observed];});
     });return YES;
@@ -304,6 +332,26 @@ static void waitUntil(BOOL (^condition)(void),NSTimeInterval deadline,void (^com
     _playback.paused=NO;[_playback performSelector:@selector(tick:) withObject:nil];frameAvailable=YES;
     [self record:@"paused_frame" passed:immediate&&rebufferStopped&&transitionStopped&&cleared&&fallbackShield&&_playback.view.subviews.count==1];
     [self record:@"local_pause_resume" passed:paused&&_playback.phase==3&&!_playback.isPaused&&requests==beforeRequests];
+    FixturePictureInPicture *pip=((FixturePlayback *)_playback).fixturePictureInPicture;
+    [self.window.rootViewController.view addSubview:_playback.view];
+    BOOL eligible=pip.canStartPictureInPictureAutomaticallyFromInline;
+    NSNotificationCenter *notifications=NSNotificationCenter.defaultCenter;
+    unsigned pausesBeforePiP=pauses;
+    [notifications postNotificationName:UIApplicationWillResignActiveNotification object:nil];
+    BOOL keptLayer=_playback.phase==3&&pauses==pausesBeforePiP&&_playback.view.subviews.firstObject==surface;
+    pip.pictureInPictureActive=YES;
+    AVPictureInPictureController *controller=(AVPictureInPictureController *)pip;
+    [pip.delegate pictureInPictureControllerDidStartPictureInPicture:controller];
+    [notifications postNotificationName:UIApplicationDidEnterBackgroundNotification object:nil];
+    [notifications postNotificationName:UIApplicationWillEnterForegroundNotification object:nil];
+    __block BOOL restoredInline=NO;
+    [pip.delegate pictureInPictureController:controller restoreUserInterfaceForPictureInPictureStopWithCompletionHandler:^(BOOL restored){
+        restoredInline=restored;
+    }];
+    [notifications postNotificationName:UIApplicationDidBecomeActiveNotification object:nil];
+    [self record:@"picture_in_picture_handoff" passed:eligible&&keptLayer&&restoredInline&&pip.stops==1&&
+        !pip.isPictureInPictureActive&&requests==beforeRequests&&created==beforeCreated&&_playback.phase==3&&surface.player==player];
+    [_playback.view removeFromSuperview];
     [NSUserDefaults.standardUserDefaults setBool:NO forKey:@"dev.streamside.player.lowLatency"];
     _playback.paused=YES;[NSNotificationCenter.defaultCenter postNotificationName:UIApplicationWillResignActiveNotification object:nil];
     BOOL background=_playback.phase==5&&pauses>0;

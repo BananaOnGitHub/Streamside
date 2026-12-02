@@ -1215,6 +1215,15 @@
       "address": 439148,
       "bytes": "f44fbea9fd7b01a9fd430091e00100b4"
     },
+    "playback_AVPictureInPictureController_initWithIVSPlayerLayer:": {
+      "image": "AmazonIVSPlayer",
+      "class_name": "AVPictureInPictureController",
+      "category": "IVSPlayer",
+      "selector": "initWithIVSPlayerLayer:",
+      "encoding": "@24@0:8@16",
+      "address": 341404,
+      "bytes": "f657bda9f44f01a9fd7b02a9fd830091"
+    },
     "playback_IVSPlayerView_playerLayer": {
       "image": "AmazonIVSPlayer",
       "class_name": "IVSPlayerView",

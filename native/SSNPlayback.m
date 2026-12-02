@@ -1,6 +1,7 @@
 #import "SSNPlayback.h"
 #import "SSNAdBlock.h"
 #import <AVFAudio/AVFAudio.h>
+#import <AVKit/AVKit.h>
 #import <CoreMedia/CMTime.h>
 #import <CoreVideo/CoreVideo.h>
 #import <CoreImage/CoreImage.h>
@@ -171,7 +172,7 @@ static void releaseMediaLease(void) {
     if(mediaOwners&&--mediaOwners==0) { ssn_adblock_end(mediaLease);mediaLease=0; }
 }
 
-@interface SSNPlayback ()
+@interface SSNPlayback () <AVPictureInPictureControllerDelegate>
 - (void)setPhase:(NSInteger)phase error:(NSInteger)code;
 - (void)syncQualities;
 @end
@@ -189,7 +190,10 @@ static void releaseMediaLease(void) {
     BOOL _hasMediaLease;
     NSInteger _previewQualityLimit;
     id _player,_promise,_requestAuth;
-    NSTimer *_timer;
+    NSTimer *_timer, *_pictureInPictureDeadline;
+    AVPictureInPictureController *_pictureInPicture;
+    UIBackgroundTaskIdentifier _pictureInPictureTask;
+    BOOL _backgrounded, _pictureInPictureWasActive;
     NSInteger _phase,_errorCode;
     NSTimeInterval _deadline;
     BOOL _opened,_foreground,_preparingAudio,_wasPlaying,_decoded,_paused,_muted,_preview;
@@ -310,6 +314,7 @@ static void releaseMediaLease(void) {
 - (void)setPaused:(BOOL)paused {
     NSAssert(NSThread.isMainThread,@"Playback controls belong to the main thread");
     if(_paused==paused) return;_paused=paused;
+    [self updatePictureInPictureEligibility];
     if(!_opened||!_foreground||!_player) return;
     if(paused) { [self freezeAndPause:YES];[self setPhase:8 error:0]; }
     else { [self clearPausedFrame];_deadline=NSProcessInfo.processInfo.systemUptime+30;v0(_player,"play");[self setPhase:2 error:0]; }
@@ -318,18 +323,24 @@ static void releaseMediaLease(void) {
 - (instancetype)initWithChannel:(NSString *)channel preview:(BOOL)preview {
     if((self=[super init])) {
         _preview=preview;_muted=preview;
+        _pictureInPictureTask=UIBackgroundTaskInvalid;
         _channel=[channel copy];_view=[UIView new];_view.backgroundColor=UIColor.blackColor;
         NSNotificationCenter *n=NSNotificationCenter.defaultCenter;
         [n addObserver:self selector:@selector(background:) name:UIApplicationWillResignActiveNotification object:nil];
+        [n addObserver:self selector:@selector(didEnterBackground:) name:UIApplicationDidEnterBackgroundNotification object:nil];
+        [n addObserver:self selector:@selector(willEnterForeground:) name:UIApplicationWillEnterForegroundNotification object:nil];
         [n addObserver:self selector:@selector(foreground:) name:UIApplicationDidBecomeActiveNotification object:nil];
         [n addObserver:self selector:@selector(accountChanged:) name:@"SSNNativeServiceDidChange" object:nil];
     }return self;
 }
 - (void)setPhase:(NSInteger)phase error:(NSInteger)code {
-    _phase=phase;_errorCode=code;ssn_playback_status((unsigned)phase,(unsigned)code);reportPlayback();
+    _phase=phase;_errorCode=code;
+    [self updatePictureInPictureEligibility];
+    ssn_playback_status((unsigned)phase,(unsigned)code);reportPlayback();
 }
 - (void)releaseMedia {
     _generation++;_preparingAudio=NO;_qualityReady=NO;_qualitySupported=NO;_latencySupported=NO;_nextLatencySample=0;
+    [self releasePictureInPicture];
     [self clearPausedFrame];[_pauseImageContext release];_pauseImageContext=nil;
     [_qualities release];_qualities=nil;
     [_appliedQuality release];_appliedQuality=nil;
@@ -366,6 +377,7 @@ static void releaseMediaLease(void) {
 - (void)start {
     NSAssert(NSThread.isMainThread,@"Playback belongs to the main thread");
     [self stop];_paused=NO;_opened=YES;_foreground=UIApplication.sharedApplication.applicationState==UIApplicationStateActive;
+    _backgrounded=UIApplication.sharedApplication.applicationState==UIApplicationStateBackground;
     ssn_playback_event(0);
     if(!_foreground) { [self setPhase:5 error:0];return; }
     [self requestSource];
@@ -419,6 +431,7 @@ static void releaseMediaLease(void) {
     // is pending, without creating another playback request or IVS player.
     if(![self configureTheatreAudio]) { [self fail:5];return NO; }
     _previewQualityLimit=0;[self syncQualities];
+    [self preparePictureInPicture];
     return YES;
 }
 - (void)loadValue:(NSDictionary *)value {
@@ -461,11 +474,12 @@ static void releaseMediaLease(void) {
     ssn_playback_event(2);[self setPhase:2 error:0];
     _deadline=NSProcessInfo.processInfo.systemUptime+30;
     v1(_player,"load:",source);
+    [self preparePictureInPicture];
     if(_paused) [self freezeAndPause:NO];
 }
 - (void)tick:(NSTimer *)timer {
     (void)timer;
-    if(!_opened||!_foreground) return;
+    if(!_opened||(!_foreground&&!_pictureInPicture.isPictureInPictureActive)) return;
     if(!ssn_playback_authorized()||auth()!=_requestAuth) { [self fail:1];return; }
     if(_preparingAudio) {
         if(NSProcessInfo.processInfo.systemUptime>=_deadline) [self fail:6];
@@ -488,6 +502,8 @@ static void releaseMediaLease(void) {
     // IVSPlayerState: idle 0, ready 1, buffering 2, playing 3, ended 4.
     if(state==4) { [self releaseMedia];[self setPhase:6 error:0];return; }
     if(state<0||state>4) { [self fail:2];return; }
+    // AVKit and IVS handle the system player's own play/pause controls.
+    if(_pictureInPicture.isPictureInPictureActive) return;
     if(state>=1&&state<=3) { _qualityReady=YES;[self syncQualities]; }
     // A user pause is not a stalled load. Authorization continues to be checked
     // above, but there is no playback deadline or automatic READY-state play.
@@ -504,7 +520,8 @@ static void releaseMediaLease(void) {
         else if(_phase!=3) [self setPhase:3 error:0];
         _deadline=NSProcessInfo.processInfo.systemUptime+30;
         if(!_decoded&&((NSInteger(*)(id,SEL))objc_msgSend)(_player,ss("videoFramesDecoded"))>0) {
-            _decoded=YES;ssn_playback_event(4);reportPlayback();
+            _decoded=YES;[self updatePictureInPictureEligibility];
+            ssn_playback_event(4);reportPlayback();
         }
         // Sample actual SDK server-to-player delay and remaining buffer only
         // while decoded theatre video is playing (not preloads or pauses).
@@ -524,13 +541,122 @@ static void releaseMediaLease(void) {
     }
     else if(state<0||state>4) [self fail:2];
 }
+- (AVPictureInPictureController *)newPictureInPictureController {
+    Class layerClass=NSClassFromString(@"IVSPlayerLayer");
+    Class controllerClass=AVPictureInPictureController.class;
+    if(![AVPictureInPictureController isPictureInPictureSupported]||!layerClass||
+       !method_is(NSClassFromString(@"IVSPlayerView"),"playerLayer","@16@0:8",false)||
+       !method_is(controllerClass,"initWithIVSPlayerLayer:","@24@0:8@16",false)) return nil;
+    id layer=m0(_playerView,"playerLayer");
+    if(![layer isKindOfClass:layerClass]) return nil;
+    return ((id(*)(id,SEL,id))objc_msgSend)([controllerClass alloc],ss("initWithIVSPlayerLayer:"),layer);
+}
+- (void)preparePictureInPicture {
+    if(_preview||!_playerView||_pictureInPicture) return;
+    _pictureInPicture=[self newPictureInPictureController];
+    _pictureInPicture.delegate=self;
+    [self updatePictureInPictureEligibility];
+}
+- (void)updatePictureInPictureEligibility {
+    if(!_pictureInPicture) return;
+    BOOL eligible=_decoded&&!_paused&&(_phase==3||_phase==4);
+    if(_pictureInPicture.canStartPictureInPictureAutomaticallyFromInline!=eligible)
+        _pictureInPicture.canStartPictureInPictureAutomaticallyFromInline=eligible;
+}
+- (void)endPictureInPictureHandoff {
+    [_pictureInPictureDeadline invalidate];
+    [_pictureInPictureDeadline release];
+    _pictureInPictureDeadline=nil;
+    if(_pictureInPictureTask!=UIBackgroundTaskInvalid) {
+        UIBackgroundTaskIdentifier task=_pictureInPictureTask;
+        _pictureInPictureTask=UIBackgroundTaskInvalid;
+        [UIApplication.sharedApplication endBackgroundTask:task];
+    }
+}
+- (void)releasePictureInPicture {
+    [self endPictureInPictureHandoff];
+    _pictureInPictureWasActive=NO;
+    AVPictureInPictureController *controller=_pictureInPicture;
+    _pictureInPicture=nil;
+    controller.delegate=nil;
+    controller.canStartPictureInPictureAutomaticallyFromInline=NO;
+    if(controller.isPictureInPictureActive) [controller stopPictureInPicture];
+    [controller release];
+}
+- (void)suspendPlayback {
+    [self releaseMedia];ssn_playback_event(7);[self setPhase:5 error:0];
+}
+- (void)pictureInPictureHandoffExpired:(NSTimer *)timer {
+    (void)timer;
+    if(_backgrounded&&_player&&!_pictureInPicture.isPictureInPictureActive)
+        [self suspendPlayback];
+    else [self endPictureInPictureHandoff];
+}
 - (void)background:(NSNotification *)note {
-    (void)note;if(!_opened||!_foreground) return;
-    _foreground=NO;[self releaseMedia];ssn_playback_event(7);[self setPhase:5 error:0];
+    (void)note;
+    if(!_opened||!_foreground) return;
+    _foreground=NO;
+    // UIKit resigns active before AVKit can finish automatic PiP. Preserve
+    // the visible primary layer across that handoff. The deadline begins
+    // only on real backgrounding, so transient overlays do not start PiP.
+    if(_pictureInPicture.isPictureInPictureActive||
+       (_pictureInPicture.canStartPictureInPictureAutomaticallyFromInline&&_playerView.window)) return;
+    [self suspendPlayback];
+}
+- (void)didEnterBackground:(NSNotification *)note {
+    (void)note;_backgrounded=YES;
+    if(!_opened||!_pictureInPicture||!_player||_pictureInPictureTask!=UIBackgroundTaskInvalid) return;
+    if(_pictureInPicture.isPictureInPictureActive) return;
+    _pictureInPictureTask=[UIApplication.sharedApplication beginBackgroundTaskWithName:@"Streamside PiP handoff" expirationHandler:^{
+        [self pictureInPictureHandoffExpired:nil];
+    }];
+    if(_pictureInPictureTask==UIBackgroundTaskInvalid) {
+        [self pictureInPictureHandoffExpired:nil];
+        return;
+    }
+    _pictureInPictureDeadline=[[NSTimer scheduledTimerWithTimeInterval:3 target:self
+        selector:@selector(pictureInPictureHandoffExpired:) userInfo:nil repeats:NO] retain];
+}
+- (void)willEnterForeground:(NSNotification *)note {
+    (void)note;_backgrounded=NO;
+    [self endPictureInPictureHandoff];
 }
 - (void)foreground:(NSNotification *)note {
-    (void)note;if(!_opened||_foreground) return;
-    _foreground=YES;[self requestSource];
+    (void)note;_backgrounded=NO;
+    [self endPictureInPictureHandoff];
+    if(!_opened||_foreground) return;
+    _foreground=YES;
+    if(!_player) {
+        if(_phase==5) [self requestSource];
+        return;
+    }
+    if(!ssn_playback_authorized()||auth()!=_requestAuth) { [self fail:1];return; }
+    _deadline=NSProcessInfo.processInfo.systemUptime+30;
+    if(_pictureInPicture.isPictureInPictureActive) [_pictureInPicture stopPictureInPicture];
+}
+- (void)pictureInPictureControllerDidStartPictureInPicture:(AVPictureInPictureController *)controller {
+    if(controller!=_pictureInPicture) return;
+    _pictureInPictureWasActive=YES;
+    [self endPictureInPictureHandoff];
+    if(_foreground) [controller stopPictureInPicture];
+}
+- (void)pictureInPictureController:(AVPictureInPictureController *)controller failedToStartPictureInPictureWithError:(NSError *)error {
+    (void)error;
+    if(controller==_pictureInPicture) [self pictureInPictureHandoffExpired:nil];
+}
+- (void)pictureInPictureControllerDidStopPictureInPicture:(AVPictureInPictureController *)controller {
+    if(controller!=_pictureInPicture) return;
+    if(_pictureInPictureWasActive&&_player&&((NSInteger(*)(id,SEL))objc_msgSend)(_player,ss("state"))==0) {
+        _paused=YES;
+        if(!_backgrounded) { [self freezeAndPause:NO];[self setPhase:8 error:0]; }
+    }
+    _pictureInPictureWasActive=NO;
+    if(_backgrounded) [self suspendPlayback];
+}
+- (void)pictureInPictureController:(AVPictureInPictureController *)controller
+    restoreUserInterfaceForPictureInPictureStopWithCompletionHandler:(void (^)(BOOL restored))completion {
+    completion(controller==_pictureInPicture&&_opened&&_playerView.window!=nil&&
+               ssn_playback_authorized()&&auth()==_requestAuth);
 }
 - (void)accountChanged:(NSNotification *)note {
     (void)note;

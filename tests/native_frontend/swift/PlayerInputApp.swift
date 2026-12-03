@@ -424,38 +424,51 @@ private struct ChatReadingFixture: View {
     ])
     // Owned local GIF/PNG fixtures, deliberately nonsquare to exercise
     // the same decoder and variable-aspect inline view without a CDN.
-    private let richArt: [ChatArtworkRequest: ChatArtwork] = {
+    private let richArtworkFixture: (images: [ChatArtworkRequest: ChatArtwork], failure: String?) = {
         let key = ChatArtworkRequest.emote("fixture_art", dark: false)!
         let darkKey = ChatArtworkRequest.emote("fixture_art", dark: true)!
-        let renderer = UIGraphicsImageRenderer(size: CGSize(width: 48, height: 24))
+        // Use exact pixel dimensions. Scaling the test artwork to the device's
+        // pixel density can invoke odd-sized thumbnail rounding in the decoder.
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 1
+        let renderer = UIGraphicsImageRenderer(size: CGSize(width: 48, height: 24), format: format)
         let first = renderer.image { context in context.cgContext.setFillColor(UIColor.red.cgColor); context.cgContext.fill(CGRect(x: 0, y: 0, width: 48, height: 24)) }
         let second = renderer.image { context in context.cgContext.setFillColor(UIColor.blue.cgColor); context.cgContext.fill(CGRect(x: 0, y: 0, width: 48, height: 24)) }
         let bytes = NSMutableData()
         let frameCount = 64
         guard let writer = CGImageDestinationCreateWithData(bytes as CFMutableData, "com.compuserve.gif" as CFString, frameCount, nil),
-              let firstCG = first.cgImage, let secondCG = second.cgImage else { return [:] }
+              let firstCG = first.cgImage, let secondCG = second.cgImage else { return ([:], "GIF writer failed") }
         for index in 0..<frameCount {
             let even = index.isMultiple(of: 2)
             let properties = [kCGImagePropertyGIFDictionary: [kCGImagePropertyGIFDelayTime: even ? 0.03 : 0.07]] as CFDictionary
             CGImageDestinationAddImage(writer, even ? firstCG : secondCG, properties)
         }
-        guard CGImageDestinationFinalize(writer), let art = ChatArtworkLoader.decode(bytes as Data),
-              art.frames.count == frameCount, art.keyTimes.count == frameCount + 1,
+        guard CGImageDestinationFinalize(writer), let art = ChatArtworkLoader.decode(bytes as Data) else {
+            return ([:], "GIF encoding or decoding failed")
+        }
+        guard art.frames.count == frameCount, art.keyTimes.count == frameCount + 1,
               abs(art.duration - 3.2) < 0.01, abs(art.keyTimes[1].doubleValue * art.duration - 0.03) < 0.001,
-              art.first.size.width == 2 * art.first.size.height,
-              let png = first.pngData(), let still = ChatArtworkLoader.decode(png), still.frames.count == 1 else { return [:] }
+              art.first.size.width == 2 * art.first.size.height else {
+            return ([:], "GIF frames \(art.frames.count), duration \(art.duration), first size \(art.first.size)")
+        }
+        guard let png = first.pngData(), let still = ChatArtworkLoader.decode(png), still.frames.count == 1 else {
+            return ([:], "Static PNG decode failed")
+        }
         // Two solid-color 40 × 20 frames generated with libwebp for the
         // animated 7TV format, with no provider network dependency.
         let webp = Data(base64Encoded: "UklGRoQAAABXRUJQVlA4WAoAAAACAAAAJwAAEwAAQU5JTQYAAAAAAAAAAABBTk1GKAAAAAAAAAAAACcAABMAAB4AAAJWUDhMDwAAAC8nwAQABxD9j/4HIqL/AQBBTk1GKAAAAAAAAAAAACcAABMAAEYAAAJWUDhMDwAAAC8nwAQABxDR//4HIqL/AQA=")!
-        guard let animatedWebP = ChatArtworkLoader.decode(webp),
-              animatedWebP.frames.count == 2, animatedWebP.keyTimes.count == 3,
+        guard let animatedWebP = ChatArtworkLoader.decode(webp) else { return ([:], "WebP decode failed") }
+        guard animatedWebP.frames.count == 2, animatedWebP.keyTimes.count == 3,
               abs(animatedWebP.duration - 0.10) < 0.001, abs(animatedWebP.keyTimes[1].doubleValue - 0.30) < 0.001,
-              animatedWebP.first.size.width == 2 * animatedWebP.first.size.height else { return [:] }
+              animatedWebP.first.size.width == 2 * animatedWebP.first.size.height else {
+            return ([:], "WebP frames \(animatedWebP.frames.count), duration \(animatedWebP.duration), first size \(animatedWebP.first.size)")
+        }
         let catalogue = ChatReadingFixture.fixtureCatalogue()
         guard let cheer = catalogue.cheer("Themed100", dark: false)?.2,
-              let darkCheer = catalogue.cheer("Themed100", dark: true)?.2 else { return [:] }
-        return [key: art, darkKey: art, cheer: still, darkCheer: still]
+              let darkCheer = catalogue.cheer("Themed100", dark: true)?.2 else { return ([:], "Cheer mapping failed") }
+        return ([key: art, darkKey: art, cheer: still, darkCheer: still], nil)
     }()
+    private var richArt: [ChatArtworkRequest: ChatArtwork] { richArtworkFixture.images }
     private let squareArt: [ChatArtworkRequest: ChatArtwork] = {
         let size = CGSize(width: 24, height: 24)
         let source = UIGraphicsImageRenderer(size: size).image { context in
@@ -530,7 +543,7 @@ private struct ChatReadingFixture: View {
                         timeline.apply(Self.messages((latest + 1)...(latest + 3)))
                         latest += 3
                     }
-                }.accessibilityValue((richArt.isEmpty || squareArt.isEmpty) ? "Artwork fixture failed" : "Animated variable-aspect artwork ready")
+                }.accessibilityValue(richArtworkFixture.failure ?? (squareArt.isEmpty ? "Square artwork fixture failed" : "Animated variable-aspect artwork ready"))
             }.padding(8)
             Color.black.frame(height: 150).overlay {
                 PlayerControls(visible: controlsVisible, channel: channel, clock: clock, paused: false,

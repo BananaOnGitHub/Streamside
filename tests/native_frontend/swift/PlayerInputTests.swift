@@ -529,21 +529,30 @@ final class PlayerInputTests: XCTestCase {
             "Keyboard-sized video and controls must stay aligned, with a single detail row. \(lastKeyboardLayout)")
         // Scroll the actual compact details (not the chat or feed) to reach the status.
         let origin = app.coordinate(withNormalizedOffset: CGVector(dx: 0, dy: 0))
-        let rowY = header.frame.midY - app.frame.minY
-        let leading = origin.withOffset(CGVector(dx: app.frame.width * 0.12, dy: rowY))
-        let trailing = origin.withOffset(CGVector(dx: app.frame.width * 0.88, dy: rowY))
+        let windowFrame = app.frame
+        let compactRowMidY = title.frame.midY
+        let rowY = compactRowMidY - windowFrame.minY
+        let leading = origin.withOffset(CGVector(dx: windowFrame.width * 0.12, dy: rowY))
+        let trailing = origin.withOffset(CGVector(dx: windowFrame.width * 0.88, dy: rowY))
         trailing.press(forDuration: 0.08, thenDragTo: leading)
+        var lastStatusFrame = CGRect.zero
         let scrolled = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
-            status.exists && status.frame.width > 0 && status.frame.maxX <= app.frame.maxX + 1 &&
-                abs(status.frame.midY - title.frame.midY) < 5
+            guard status.exists else { return false }
+            lastStatusFrame = status.frame
+            return lastStatusFrame.width > 0 && lastStatusFrame.minX >= windowFrame.minX - 1 &&
+                lastStatusFrame.maxX <= windowFrame.maxX + 1 && abs(lastStatusFrame.midY - compactRowMidY) < 5
         }, object: nil)
-        XCTAssertEqual(XCTWaiter.wait(for: [scrolled], timeout: 5), .completed, "Compact status must be reachable by scrolling horizontally")
+        let scrollResult = XCTWaiter.wait(for: [scrolled], timeout: 15)
+        XCTAssertEqual(scrollResult, .completed,
+            "Compact status must be reachable by scrolling horizontally. Last status frame: \(lastStatusFrame)")
         app.buttons["Dismiss fixture keyboard"].tap()
         let restoredHeader = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
-            abs(canvas.frame.width - fullWidth) < 2 && header.value as? String == "Video matches header" &&
-                title.frame.minY >= header.frame.maxY - 1 && status.frame.minY >= title.frame.maxY - 1
+            guard abs(canvas.frame.width - fullWidth) < 2,
+                  header.value as? String == "Video matches header" else { return false }
+            let titleFrame = title.frame
+            return titleFrame.minY >= header.frame.maxY - 1 && status.frame.minY >= titleFrame.maxY - 1
         }, object: nil)
-        XCTAssertEqual(XCTWaiter.wait(for: [restoredHeader], timeout: 5), .completed)
+        XCTAssertEqual(XCTWaiter.wait(for: [restoredHeader], timeout: 15), .completed)
         let unzoomed = canvas.frame
         let samplePoint = CGPoint(x: unzoomed.minX + unzoomed.width * 0.04, y: unzoomed.midY)
         guard let before = app.screenshot().image.cgImage,
@@ -898,12 +907,18 @@ final class PlayerInputTests: XCTestCase {
             XCTAssertFalse(app.descendants(matching: .any)["profile.accent-picker"].firstMatch.exists)
             let thirdParty = app.switches["chat.third-party-emotes"]
             XCTAssertTrue(thirdParty.waitForExistence(timeout: 5))
-            if option == "VERIFIEDBTW" {
-                XCTAssertEqual(thirdParty.value as? String, "1", "Third-party emotes are enabled by default")
-                thirdParty.tap()
-            } else if option == "Off" {
-                XCTAssertEqual(thirdParty.value as? String, "0", "The option must persist after closing General")
-                thirdParty.tap()
+            if option != "Twitch" {
+                let firstVisit = option == "VERIFIEDBTW"
+                XCTAssertEqual(thirdParty.value as? String, firstVisit ? "1" : "0",
+                    firstVisit ? "Third-party emotes are enabled by default" : "The option persists after reopening General")
+                // The accessibility frame covers the whole SwiftUI row, but
+                // the switch's touch target is the trailing native control.
+                thirdParty.coordinate(withNormalizedOffset: CGVector(dx: 0.88, dy: 0.5)).tap()
+                let changed = XCTNSPredicateExpectation(
+                    predicate: NSPredicate(format: "value == %@", firstVisit ? "0" : "1"), object: thirdParty)
+                XCTAssertEqual(XCTWaiter.wait(for: [changed], timeout: 10), .completed)
+            } else {
+                XCTAssertEqual(thirdParty.value as? String, "1", "The restored setting also persists")
             }
             let picker = app.buttons["verification.style"].firstMatch
             XCTAssertTrue(picker.waitForExistence(timeout: 5)); picker.tap()

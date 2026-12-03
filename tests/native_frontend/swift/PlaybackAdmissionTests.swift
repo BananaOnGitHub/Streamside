@@ -154,7 +154,6 @@ import CoreGraphics
         precondition(replacementItem.playback.chat.timeline.messages.isEmpty, "History cannot leak into another stream")
         presentation.validateAccount(NativeServiceState())
         precondition(presentation.item == nil && replacement.phase == 0 && replacementItem.playback.chat.retired)
-        print("CHAT_HISTORY PASS: bounded same-player history, moderation, live-edge restore and session isolation")
         // Browsing can run exactly one muted secondary while the docked
         // primary remains live. Only Watch retires the old facade.
         precondition(presentation.open(channel: channel, account: account, valid: { true }, prepare: { _ in }))
@@ -263,5 +262,6 @@ import CoreGraphics
         presentation.cancelPendingConsent(); precondition(presentation.item == nil)
         print("INLINE_ADMISSION PASS: deferred media; one label request; discard-on-close; same-facade Watch; thumbnail choice before start; cancelled late result; rebound Close")
         print("MINI_PLAYER_OWNERSHIP PASS: one primary, mode changes, concurrent muted preview budget, retained profile suspension, same-channel notice/reopen, atomic shared Watch takeover, account loss, pending consent and fade-before-retirement")
+        print("CHAT_HISTORY PASS: bounded same-player history, moderation, live-edge restore and session isolation")
     }
 }

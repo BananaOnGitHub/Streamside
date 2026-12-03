@@ -61,12 +61,12 @@ def main():
          '-Xlinker','-rpath','-Xlinker','/usr/lib/swift','-Xlinker','-dead_strip'], label='Link native interoperability and SwiftUI framework')
     run(['codesign','--force','--sign','-','--timestamp=none',binary])
     run(['codesign','--verify','--strict',binary], label='Verify ad-hoc component signature')
-    run(['xcrun','swiftc','-O','native/swift/NativeModels.swift','native/swift/TwitchChatMessages.swift','native/swift/ChatRichText.swift','native/swift/PlaybackDockLayout.swift','native/swift/LocalTestStream.swift','native/swift/StreamQualityPreferences.swift','native/swift/MarkedContentGate.swift','tests/native_frontend/swift/RenderedFrameDirection.swift','tests/native_frontend/swift/ModelsTests.swift','-o','output/models-tests']+development)
+    run(['xcrun','swiftc','-O','native/swift/NativeModels.swift','native/swift/TwitchChatMessages.swift','native/swift/ChatRichText.swift','native/swift/ChatCatalogues.swift','native/swift/PlaybackDockLayout.swift','native/swift/LocalTestStream.swift','native/swift/StreamQualityPreferences.swift','native/swift/MarkedContentGate.swift','tests/native_frontend/swift/RenderedFrameDirection.swift','tests/native_frontend/swift/ModelsTests.swift','-o','output/models-tests']+development)
     info['model_tests']=run([str(output/'models-tests')], label='Test account, feed, repeated render direction and presentation models')
     if 'PASS: mini-player dock geometry' not in info['model_tests']:
         raise ValueError('Mini-player geometry validation missing')
-    if 'PASS: Twitch emote ranges' not in info['model_tests']:
-        raise ValueError('Rich chat parser validation missing')
+    if 'PASS: Twitch emote ranges' not in info['model_tests'] or 'PASS: Twitch chat badges and third-party emote catalogues' not in info['model_tests']:
+        raise ValueError('Rich chat parser and catalogue validation missing')
     if 'PASS: read-only chat parsing' not in info['model_tests']:
         raise ValueError('Read-only chat parser validation missing')
     if 'PASS: bounded burst delivery' not in info['model_tests'] or 'PASS: theatre zoom focal geometry' not in info['model_tests']:
@@ -89,10 +89,10 @@ def main():
     if not observed.startswith('CONTENT_LABELS PASS:') or 'PASS: marked consent' not in info['model_tests']:
         raise ValueError('Marked-content validation evidence missing')
     run(['xcrun','swiftc','-O','-swift-version','5','-warnings-as-errors',
-         'native/swift/NativeModels.swift','native/swift/LocalTestStream.swift','native/swift/StreamQualityPreferences.swift','native/swift/MarkedContentGate.swift','native/swift/TheatrePlayback.swift','native/swift/PlaybackDockLayout.swift','native/swift/PlaybackPresentation.swift',
+         'native/swift/NativeModels.swift','native/swift/LocalTestStream.swift','native/swift/StreamQualityPreferences.swift','native/swift/MarkedContentGate.swift','native/swift/TheatrePlayback.swift','native/swift/TwitchChatMessages.swift','native/swift/ChatRichText.swift','native/swift/ChatCatalogues.swift','native/swift/PlaybackDockLayout.swift','native/swift/PlaybackPresentation.swift',
          'tests/native_frontend/swift/PlaybackAdmissionTests.swift','-o','output/admission-tests']+development, label='Build shared inline preview/player consent ownership tests')
     admission=run([str(output/'admission-tests')], label='Test deferred media, pending Watch, thumbnail choice and cancellation')
-    if not admission.startswith('INLINE_ADMISSION PASS:') or 'MINI_PLAYER_OWNERSHIP PASS:' not in admission:
+    if not admission.startswith('INLINE_ADMISSION PASS:') or 'MINI_PLAYER_OWNERSHIP PASS:' not in admission or 'CHAT_HISTORY PASS:' not in admission:
         raise ValueError('Inline playback admission evidence missing')
     run(['xcrun','clang','-fblocks','-Wall','-Wextra','-Werror','-Inative',
          'native/SSNProfile.m','tests/native_frontend/profile_test.m','-framework','Foundation','-o','output/profile-tests'], label='Build native profile normalization and account lifetime fixture')

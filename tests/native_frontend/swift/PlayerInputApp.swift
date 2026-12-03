@@ -417,6 +417,11 @@ private struct ChatReadingFixture: View {
                          "colors": [["bits": 100, "color": "#9C3EE8"]]])
         return catalogue
     }
+    nonisolated private static let thirdParty = ChatEmoteCatalogue(entries: [
+        "SquareWave": .init(artwork: .init(animated: nil,
+            still: URL(string: "https://cdn.frankerfacez.com/emote/1/2"),
+            reservedAspectRatio: 1))
+    ])
     // Owned local GIF/PNG fixtures, deliberately nonsquare to exercise
     // the same decoder and variable-aspect inline view without a CDN.
     private let richArt: [ChatArtworkRequest: ChatArtwork] = {
@@ -434,6 +439,12 @@ private struct ChatReadingFixture: View {
         guard CGImageDestinationFinalize(writer), let art = ChatArtworkLoader.decode(bytes as Data),
               art.image.images?.count == 2, art.first.size.width == 2 * art.first.size.height,
               let png = first.pngData(), let still = ChatArtworkLoader.decode(png), still.image.images == nil else { return [:] }
+        // Two solid-color 40 × 20 frames generated with libwebp for the
+        // animated 7TV format, with no provider network dependency.
+        let webp = Data(base64Encoded: "UklGRoQAAABXRUJQVlA4WAoAAAACAAAAJwAAEwAAQU5JTQYAAAAAAAAAAABBTk1GKAAAAAAAAAAAACcAABMAAJYAAAJWUDhMDwAAAC8nwAQABxD9j/4HIqL/AQBBTk1GKAAAAAAAAAAAACcAABMAAJYAAAJWUDhMDwAAAC8nwAQABxDR//4HIqL/AQA=")!
+        guard let animatedWebP = ChatArtworkLoader.decode(webp),
+              animatedWebP.image.images?.count == 2,
+              animatedWebP.first.size.width == 2 * animatedWebP.first.size.height else { return [:] }
         let catalogue = ChatReadingFixture.fixtureCatalogue()
         guard let cheer = catalogue.cheer("Themed100", dark: false)?.2,
               let darkCheer = catalogue.cheer("Themed100", dark: true)?.2 else { return [:] }
@@ -449,7 +460,7 @@ private struct ChatReadingFixture: View {
               square.first.size.width == square.first.size.height else { return [:] }
         var result: [ChatArtworkRequest: ChatArtwork] = [:]
         for dark in [true, false] {
-            guard let emote = ChatArtworkRequest.emote("fixture_square", dark: dark),
+            guard let emote = ChatReadingFixture.thirdParty.entries["SquareWave"]?.artwork,
                   let cheer = ChatReadingFixture.fixtureCatalogue().cheer("Square100", dark: dark)?.2 else { return [:] }
             result[emote] = square; result[cheer] = square
         }
@@ -526,7 +537,8 @@ private struct ChatReadingFixture: View {
             observeReading(StreamChatTranscript(timeline: $timeline, statusText: "Waiting for messages…", listening: true,
                                  avatars: [1: UIImage(systemName: "person.crop.circle.fill")].compactMapValues { $0 },
                                  requestAvatars: { _ in }, dismissKeyboard: { composerFocused = false },
-                                 catalogue: Self.fixtureCatalogue(), artwork: displayedArtwork, artworkActive: true))
+                                 catalogue: Self.fixtureCatalogue(), emotes: Self.thirdParty,
+                                 artwork: displayedArtwork, artworkActive: true))
             ChatComposer(available: true, focus: $composerFocused) { text in
                 guard text == "Hello chat this is a longer fixture message that should wrap onto several lines while keeping the composer compact." else { return .rejected }
                 deliveryPending = true
@@ -575,7 +587,7 @@ private struct ChatReadingFixture: View {
             }
             if index == 72 {
                 return .message(.init(id: "72", login: "reader", displayName: "Reader", color: 0x00AF99,
-                    body: "SquareWave Square100", emotes: [.init(id: "fixture_square", start: 0, end: 9)], bits: 100))
+                    body: "SquareWave Square100", bits: 100))
             }
             return .message(.init(id: String(index), login: "reader", displayName: "Reader", color: 0x00AF99,
                            body: "Message \(index)", userID: index.isMultiple(of: 2) ? 1 : nil))

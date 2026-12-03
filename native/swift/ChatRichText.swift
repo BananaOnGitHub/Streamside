@@ -9,15 +9,23 @@ struct ChatEmoteSpan: Equatable, Sendable {
 struct ChatArtworkRequest: Hashable, Sendable {
     let animated: URL?
     let still: URL?
-    // Twitch assets have square display slots; future providers can supply
-    // known dimensions here before a network fetch completes.
-    var reservedAspectRatio: Double = 1
+    // Provider dimensions are authoritative when supplied. Otherwise use a
+    // square placeholder until the decoder knows the actual dimensions.
+    var reservedAspectRatio: Double? = nil
+    private static let allowedHosts: Set<String> = [
+        "static-cdn.jtvnw.net", "d3aqoihi2n8ty8.cloudfront.net",
+        "cdn.7tv.app", "cdn.7tv.io", "cdn.betterttv.net",
+        "cdn.frankerfacez.com", "cdn2.frankerfacez.com"
+    ]
     static func allowed(_ url: URL) -> Bool {
         guard let parts = URLComponents(url: url, resolvingAgainstBaseURL: false),
               parts.scheme == "https", parts.user == nil, parts.password == nil,
               parts.port == nil, parts.query == nil, parts.fragment == nil,
               let host = parts.host?.lowercased() else { return false }
-        return host == "static-cdn.jtvnw.net" || host == "d3aqoihi2n8ty8.cloudfront.net"
+        return allowedHosts.contains(host)
+    }
+    static func allowedTwitch(_ url: URL) -> Bool {
+        allowed(url) && (url.host == "static-cdn.jtvnw.net" || url.host == "d3aqoihi2n8ty8.cloudfront.net")
     }
     static func emote(_ id: String, dark: Bool) -> Self? {
         guard ChatRichText.validID(id) else { return nil }
@@ -81,7 +89,7 @@ struct ChatCheerCatalogue: Equatable, Sendable {
                                  "SCALE": "2", "EXTENSION": animated ? "gif" : "png"]
             var text = entry.template
             for (key, value) in substitutions { text = text.replacingOccurrences(of: key, with: value) }
-            guard let result = URL(string: text), ChatArtworkRequest.allowed(result) else { return nil }
+            guard let result = URL(string: text), ChatArtworkRequest.allowedTwitch(result) else { return nil }
             return result
         }
         let request = ChatArtworkRequest(animated: url(animated: true), still: url(animated: false))
@@ -90,15 +98,23 @@ struct ChatCheerCatalogue: Equatable, Sendable {
 }
 
 enum ChatRichText {
+    struct Layer: Equatable, Sendable {
+        let code: String
+        let artwork: ChatArtworkRequest
+    }
     enum Part: Equatable, Sendable {
         case text(String)
-        case emote(String, ChatArtworkRequest)
+        case emote(String, ChatArtworkRequest, overlays: [Layer] = [])
         case cheer(String, Int, UInt32, ChatArtworkRequest)
         var artwork: ChatArtworkRequest? {
             switch self {
             case .text: return nil
-            case .emote(_, let art), .cheer(_, _, _, let art): return art
+            case .emote(_, let art, _), .cheer(_, _, _, let art): return art
             }
+        }
+        var artworkRequests: [ChatArtworkRequest] {
+            if case .emote(_, let base, let overlays) = self { return [base] + overlays.map(\.artwork) }
+            return artwork.map { [$0] } ?? []
         }
     }
     static func validID(_ id: String) -> Bool {
@@ -130,7 +146,14 @@ enum ChatRichText {
         for pair in zip(sorted, sorted.dropFirst()) where pair.0.end >= pair.1.start { return [] }
         return sorted
     }
-    static func parts(_ message: TwitchChatMessage, catalogue: ChatCheerCatalogue, dark: Bool) -> [Part] {
+    static func parts(_ message: TwitchChatMessage, catalogue: ChatCheerCatalogue,
+                      emotes: ChatEmoteCatalogue? = nil, dark: Bool) -> [Part] {
+        let native = nativeParts(message, catalogue: catalogue, dark: dark)
+        guard let emotes, !emotes.entries.isEmpty else { return native }
+        return matchThirdParty(native, catalogue: emotes)
+    }
+
+    private static func nativeParts(_ message: TwitchChatMessage, catalogue: ChatCheerCatalogue, dark: Bool) -> [Part] {
         if message.emotes.isEmpty && message.bits == 0 { return [.text(message.body)] }
         let scalars = Array(message.body.unicodeScalars)
         func slice(_ lower: Int, _ upper: Int) -> String { String(String.UnicodeScalarView(scalars[lower..<upper])) }
@@ -158,6 +181,36 @@ enum ChatRichText {
         }
         return sum == message.bits ? parsed : base
     }
+    private static func matchThirdParty(_ native: [Part], catalogue: ChatEmoteCatalogue) -> [Part] {
+        var result: [Part] = []
+        var text = ""
+        var matched = 0
+        for part in native {
+            guard case .text(let string) = part else {
+                if !text.isEmpty { result.append(.text(text)); text = "" }
+                result.append(part)
+                continue
+            }
+            for word in words(string) {
+                guard matched < 64, let entry = catalogue.entries[word] else {
+                    text += word
+                    continue
+                }
+                matched += 1
+                if entry.overlay, !text.isEmpty, text.allSatisfy(\.isWhitespace),
+                   case .emote(let code, let art, let layers)? = result.last, layers.count < 4 {
+                    result[result.count - 1] = .emote(code, art, overlays: layers + [.init(code: word, artwork: entry.artwork)])
+                    text = ""
+                } else {
+                    if !text.isEmpty { result.append(.text(text)); text = "" }
+                    result.append(.emote(word, entry.artwork))
+                }
+            }
+        }
+        if !text.isEmpty { result.append(.text(text)) }
+        return result
+    }
+
     static func words(_ text: String) -> [String] {
         var result: [String] = [], current = "", whitespace: Bool?
         for ch in text {
@@ -171,25 +224,30 @@ enum ChatRichText {
 }
 
 // Rich tokens are independent of layout, avatar arrival and animated images.
-// Memoize only rich messages, bounded to the two retained 200-row windows.
+// Keep at most the two retained 200-row windows, including ordinary messages
+// that have already been checked against the current third-party catalogue.
 @MainActor final class ChatRichTextMemo {
     private struct Entry {
         let message: TwitchChatMessage
         let dark: Bool
         let catalogue: ChatCheerCatalogue?
+        let emoteRevision: UUID?
         let parts: [ChatRichText.Part]
     }
     private var entries: [String: Entry] = [:]
 
-    func parts(_ message: TwitchChatMessage, catalogue: ChatCheerCatalogue, dark: Bool) -> [ChatRichText.Part] {
-        guard !message.emotes.isEmpty || message.bits > 0 else { return [.text(message.body)] }
+    func parts(_ message: TwitchChatMessage, catalogue: ChatCheerCatalogue,
+               emotes: ChatEmoteCatalogue?, dark: Bool) -> [ChatRichText.Part] {
+        let revision = emotes.flatMap { $0.entries.isEmpty ? nil : $0.revision }
+        guard !message.emotes.isEmpty || message.bits > 0 || revision != nil else { return [.text(message.body)] }
         let themed = message.bits > 0 ? catalogue : nil
-        if let entry = entries[message.id], entry.message == message, entry.dark == dark, entry.catalogue == themed {
+        if let entry = entries[message.id], entry.message == message, entry.dark == dark,
+           entry.catalogue == themed, entry.emoteRevision == revision {
             return entry.parts
         }
-        let parts = ChatRichText.parts(message, catalogue: catalogue, dark: dark)
+        let parts = ChatRichText.parts(message, catalogue: catalogue, emotes: emotes, dark: dark)
         if entries.count >= 400 { entries.removeAll(keepingCapacity: true) }
-        entries[message.id] = Entry(message: message, dark: dark, catalogue: themed, parts: parts)
+        entries[message.id] = Entry(message: message, dark: dark, catalogue: themed, emoteRevision: revision, parts: parts)
         return parts
     }
 }

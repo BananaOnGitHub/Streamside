@@ -37,6 +37,11 @@ id ssn_chat_cheer_request(id channel,bool global) {
     NSCAssert(authorized&&(global||[channel isEqual:@"123"]),@"Authorized read-only cheer catalogue");
     requests++;return [FakeProfile new];
 }
+id ssn_chat_badge_request(id channel,bool global) {
+    NSCAssert(authorized&&(global||[channel isEqual:@"123"]),@"Authorized read-only badge catalogue");
+    requests++;
+    return [FakeProfile new];
+}
 id ssn_chat_send_request(id channel,id message) {
     NSCAssert(authorized&&[channel isEqual:@"123"]&&[message isEqual:@"Hello chat"],@"Authorized chat write targets the active room");
     requests++;
@@ -136,6 +141,13 @@ int main(void) { @autoreleasepool {
     previous=identity;identity=[NSObject new];before=cancels;[r poll];
     NSCAssert(r.phase==2&&cancels==before+1,@"Changing account cancels global catalogue request");
     [r release];[previous release];
+
+    pending=NO;before=requests;
+    value=@{@"badges":@[@{@"set":@"subscriber",@"version":@"12",@"title":@"One year",@"url":@"https://static-cdn.jtvnw.net/badges/v1/example/2"}]};
+    r=[[SSNProfileRequest alloc] initWithBadgeChannelID:@"123" global:NO];[r poll];
+    NSCAssert(r.phase==1&&requests==before+1&&[r.result isEqual:value],@"Channel badge metadata crosses the native bridge");[r release];
+    r=[[SSNProfileRequest alloc] initWithBadgeChannelID:@"invalid" global:NO];
+    NSCAssert(r.phase==2&&requests==before+1,@"Invalid broadcaster never requests badges");[r release];
 
     before=requests;
     r=[[SSNProfileRequest alloc] initWithChatChannelID:@"invalid" message:@"Hello chat"];

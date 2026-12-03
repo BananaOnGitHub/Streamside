@@ -36,6 +36,32 @@ class ProfileContract(unittest.TestCase):
         for offset,value,width in [(32,33,1),(40,44,8),(48,55,1),(56,66,8),(64,77,8),(72,88,8),(80,99,1)]:
             self.assertEqual(int.from_bytes(u.mem_read(allocated+offset,width),'little'),value)
         self.assertEqual(u.reg_read(UC_ARM64_REG_X0),allocated)
+    def test_badge_query_allocators_use_exact_swift_context(self):
+        for name, size in [('17GlobalBadgesQueryCACycfC',16),('20BroadcastBadgesQueryC6userIDACSS_tcfC',32)]:
+            with self.subTest(query=name):
+                vm = self.machine('TwitchGraphQLAPI')
+                allocated, metatype = 0x4000100, 0x4000500
+                vm.reg_write(UC_ARM64_REG_X0,11)
+                vm.reg_write(UC_ARM64_REG_X1,22)
+                vm.reg_write(UC_ARM64_REG_X20,metatype)
+                calls = []
+
+                def allocate(machine, pc, _, unused):
+                    if pc != 0xa7f7a4:
+                        return
+                    calls.append([machine.reg_read(UC_ARM64_REG_X0 + i) for i in range(3)])
+                    machine.reg_write(UC_ARM64_REG_X0,allocated)
+                    machine.reg_write(UC_ARM64_REG_PC,machine.reg_read(UC_ARM64_REG_X30))
+
+                vm.hook_add(UC_HOOK_CODE,allocate)
+                entry = self.plan['abi']['_$s16TwitchGraphQLAPI' + name]['address']
+                vm.emu_start(entry,0x4200000,count=50)
+                self.assertEqual(calls,[[metatype,size,7]])
+                self.assertEqual(vm.reg_read(UC_ARM64_REG_PC),0x4200000)
+                self.assertEqual(vm.reg_read(UC_ARM64_REG_X0),allocated)
+                if size == 32:
+                    self.assertEqual(struct.unpack('<2Q',vm.mem_read(allocated+16,16)),(11,22))
+
     def test_actual_nullable_initializer_delegates_to_payload_value_witness(self):
         u=self.machine('ApolloAPI');metadata=0x4000100;table=0x4000300;callback=0x4000400;out=0x4000500
         u.mem_write(metadata-8,struct.pack('<Q',table));u.mem_write(table+56,struct.pack('<Q',callback))

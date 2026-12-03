@@ -122,6 +122,13 @@ import CoreGraphics
         item.playback.togglePaused(); item.playback.setMuted(true)
         native.videoAspectRatio = 4.0 / 3.0; item.playback.update()
         precondition(abs(presentation.aspectRatio - 4.0 / 3.0) < 0.001)
+        let transcript = item.playback.chat
+        transcript.timeline.apply((0..<220).map { index in
+            .message(.init(id: String(index), login: "reader", displayName: "", color: nil, body: "Message"))
+        })
+        transcript.timeline.pause()
+        transcript.timeline.apply([.removeMessage("219"),
+            .message(.init(id: "220", login: "reader", displayName: "", color: nil, body: "Latest"))])
         for _ in 0..<3 {
             item.playback.zoom.update(PlayerZoomTransform(scale: 4, offset: CGPoint(x: 1, y: 1)))
             precondition(presentation.minimize() && presentation.item?.mode == .docked)
@@ -131,6 +138,9 @@ import CoreGraphics
             precondition(presentation.item?.id == item.id && presentation.item?.playback === item.playback)
             precondition(presentation.expand() && presentation.item?.mode == .theatre)
             precondition(native.starts == 1 && native.isPaused && native.isMuted)
+            precondition(presentation.item?.playback.chat === transcript && !transcript.timeline.isPaused)
+            precondition(transcript.timeline.messages.count == 200 && transcript.timeline.messages.last?.id == "220")
+            precondition(!transcript.timeline.messages.contains { $0.id == "219" })
         }
         precondition(presentation.minimize())
         precondition(presentation.open(channel: channel, account: account, valid: { true }, prepare: { _ in fatalError("Reopen must not create a player") }))
@@ -138,9 +148,13 @@ import CoreGraphics
         precondition(presentation.minimize())
         precondition(presentation.open(channel: second, account: account, valid: { true }, prepare: { _ in }))
         precondition(native.phase == 0 && SSNPlayback.creations == before + 2 && presentation.item?.id != item.id)
-        let replacement = presentation.item!.playback.native!
+        precondition(transcript.retired && transcript.timeline.messages.isEmpty, "Replacing a stream retires its chat")
+        let replacementItem = presentation.item!
+        let replacement = replacementItem.playback.native!
+        precondition(replacementItem.playback.chat.timeline.messages.isEmpty, "History cannot leak into another stream")
         presentation.validateAccount(NativeServiceState())
-        precondition(presentation.item == nil && replacement.phase == 0)
+        precondition(presentation.item == nil && replacement.phase == 0 && replacementItem.playback.chat.retired)
+        print("CHAT_HISTORY PASS: bounded same-player history, moderation, live-edge restore and session isolation")
         // Browsing can run exactly one muted secondary while the docked
         // primary remains live. Only Watch retires the old facade.
         precondition(presentation.open(channel: channel, account: account, valid: { true }, prepare: { _ in }))

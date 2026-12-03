@@ -977,6 +977,106 @@
       "image": "TwitchGraphQLAPI",
       "address": 7275840,
       "bytes": "fc6fbaa9fa6701a9f85f02a9f65703a9"
+    },
+    "_$s16TwitchGraphQLAPI17GlobalBadgesQueryC4DataV5BadgeV14imageUrlDoubleSSvg": {
+      "image": "TwitchGraphQLAPI",
+      "address": 6859708,
+      "bytes": "e20300aa20ad8dd220ecacf2a0accaf2"
+    },
+    "_$s16TwitchGraphQLAPI17GlobalBadgesQueryC4DataV5BadgeV5setIDSSvg": {
+      "image": "TwitchGraphQLAPI",
+      "address": 6859820,
+      "bytes": "e20300aa60ae8cd2802ea9f28008c0f2"
+    },
+    "_$s16TwitchGraphQLAPI17GlobalBadgesQueryC4DataV5BadgeV5titleSSvg": {
+      "image": "TwitchGraphQLAPI",
+      "address": 6859844,
+      "bytes": "e20300aa802e8dd2808eadf2a00cc0f2"
+    },
+    "_$s16TwitchGraphQLAPI17GlobalBadgesQueryC4DataV5BadgeV7versionSSvg": {
+      "image": "TwitchGraphQLAPI",
+      "address": 6859868,
+      "bytes": "e20300aac0ae8cd2406eaef220edcdf2"
+    },
+    "_$s16TwitchGraphQLAPI17GlobalBadgesQueryC4DataV5BadgeVMa": {
+      "image": "TwitchGraphQLAPI",
+      "address": 6864840,
+      "bytes": "c03a00b000203191010080d2c0035fd6"
+    },
+    "_$s16TwitchGraphQLAPI17GlobalBadgesQueryC4DataV6badgesSayAE5BadgeVSgGSgvg": {
+      "image": "TwitchGraphQLAPI",
+      "address": 6858800,
+      "bytes": "e20300aa402c8cd280ecacf2a06ccef2"
+    },
+    "_$s16TwitchGraphQLAPI17GlobalBadgesQueryC4DataVMa": {
+      "image": "TwitchGraphQLAPI",
+      "address": 6864824,
+      "bytes": "c03a00b000803091010080d2c0035fd6"
+    },
+    "_$s16TwitchGraphQLAPI17GlobalBadgesQueryCACycfC": {
+      "image": "TwitchGraphQLAPI",
+      "address": 6858504,
+      "bytes": "e00314aa01028052e200805224d40f14"
+    },
+    "_$s16TwitchGraphQLAPI17GlobalBadgesQueryCMa": {
+      "image": "TwitchGraphQLAPI",
+      "address": 6863940,
+      "bytes": "fd7bbfa9fd030091c04100f000402091"
+    },
+    "_$s16TwitchGraphQLAPI20BroadcastBadgesQueryC4DataV4UserV09broadcastE0SayAG0D5BadgeVSgGSgvg": {
+      "image": "TwitchGraphQLAPI",
+      "address": 5191972,
+      "bytes": "e20300aa404c8ed2e02dacf2806cccf2"
+    },
+    "_$s16TwitchGraphQLAPI20BroadcastBadgesQueryC4DataV4UserV0D5BadgeV14imageUrlDoubleSSvg": {
+      "image": "TwitchGraphQLAPI",
+      "address": 5192920,
+      "bytes": "e20300aa20ad8dd220ecacf2a0accaf2"
+    },
+    "_$s16TwitchGraphQLAPI20BroadcastBadgesQueryC4DataV4UserV0D5BadgeV5setIDSSvg": {
+      "image": "TwitchGraphQLAPI",
+      "address": 5193032,
+      "bytes": "e20300aa60ae8cd2802ea9f28008c0f2"
+    },
+    "_$s16TwitchGraphQLAPI20BroadcastBadgesQueryC4DataV4UserV0D5BadgeV5titleSSvg": {
+      "image": "TwitchGraphQLAPI",
+      "address": 5193056,
+      "bytes": "e20300aa802e8dd2808eadf2a00cc0f2"
+    },
+    "_$s16TwitchGraphQLAPI20BroadcastBadgesQueryC4DataV4UserV0D5BadgeV7versionSSvg": {
+      "image": "TwitchGraphQLAPI",
+      "address": 5193080,
+      "bytes": "e20300aac0ae8cd2406eaef220edcdf2"
+    },
+    "_$s16TwitchGraphQLAPI20BroadcastBadgesQueryC4DataV4UserV0D5BadgeVMa": {
+      "image": "TwitchGraphQLAPI",
+      "address": 5199292,
+      "bytes": "8046009000201291010080d2c0035fd6"
+    },
+    "_$s16TwitchGraphQLAPI20BroadcastBadgesQueryC4DataV4UserVMa": {
+      "image": "TwitchGraphQLAPI",
+      "address": 5199276,
+      "bytes": "8046009000801191010080d2c0035fd6"
+    },
+    "_$s16TwitchGraphQLAPI20BroadcastBadgesQueryC4DataV4userAE4UserVSgvg": {
+      "image": "TwitchGraphQLAPI",
+      "address": 5191128,
+      "bytes": "e20300aaa06e8e52a04cae720180fcd2"
+    },
+    "_$s16TwitchGraphQLAPI20BroadcastBadgesQueryC4DataVMa": {
+      "image": "TwitchGraphQLAPI",
+      "address": 5199260,
+      "bytes": "8046009000e01091010080d2c0035fd6"
+    },
+    "_$s16TwitchGraphQLAPI20BroadcastBadgesQueryC6userIDACSS_tcfC": {
+      "image": "TwitchGraphQLAPI",
+      "address": 5190644,
+      "bytes": "f657bda9f44f01a9fd7b02a9fd830091"
+    },
+    "_$s16TwitchGraphQLAPI20BroadcastBadgesQueryCMa": {
+      "image": "TwitchGraphQLAPI",
+      "address": 5198076,
+      "bytes": "fd7bbfa9fd030091804d00f000601d91"
     }
   },
   "gate": {

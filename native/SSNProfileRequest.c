@@ -506,3 +506,133 @@ id ssn_chat_cheer_request(id channel,bool global) {
     destroy(&result,types->promise);
     if(!kind(mapped,"TWLPromise")){objc_release(mapped);return nil;}return mapped;
 }
+
+/* The donor exposes native GlobalBadgesQuery and BroadcastBadgesQuery.
+ * Optional selection sets and arrays use the donor's value witnesses. */
+struct BadgeTypes {
+    const char *queryName, *dataName, *badgeName, *listName;
+    const char *setName, *versionName, *titleName, *imageName;
+    const void *query, *data, *badge, *array, *optionalArray, *promise, *witness;
+};
+static struct BadgeTypes global_badges = {
+    .queryName="$s16TwitchGraphQLAPI17GlobalBadgesQueryCMa",
+    .dataName="$s16TwitchGraphQLAPI17GlobalBadgesQueryC4DataVMa",
+    .badgeName="$s16TwitchGraphQLAPI17GlobalBadgesQueryC4DataV5BadgeVMa",
+    .listName="$s16TwitchGraphQLAPI17GlobalBadgesQueryC4DataV6badgesSayAE5BadgeVSgGSgvg",
+    .setName="$s16TwitchGraphQLAPI17GlobalBadgesQueryC4DataV5BadgeV5setIDSSvg",
+    .versionName="$s16TwitchGraphQLAPI17GlobalBadgesQueryC4DataV5BadgeV7versionSSvg",
+    .titleName="$s16TwitchGraphQLAPI17GlobalBadgesQueryC4DataV5BadgeV5titleSSvg",
+    .imageName="$s16TwitchGraphQLAPI17GlobalBadgesQueryC4DataV5BadgeV14imageUrlDoubleSSvg"
+};
+static struct BadgeTypes channel_badges = {
+    .queryName="$s16TwitchGraphQLAPI20BroadcastBadgesQueryCMa",
+    .dataName="$s16TwitchGraphQLAPI20BroadcastBadgesQueryC4DataVMa",
+    .badgeName="$s16TwitchGraphQLAPI20BroadcastBadgesQueryC4DataV4UserV0D5BadgeVMa",
+    .listName="$s16TwitchGraphQLAPI20BroadcastBadgesQueryC4DataV4UserV09broadcastE0SayAG0D5BadgeVSgGSgvg",
+    .setName="$s16TwitchGraphQLAPI20BroadcastBadgesQueryC4DataV4UserV0D5BadgeV5setIDSSvg",
+    .versionName="$s16TwitchGraphQLAPI20BroadcastBadgesQueryC4DataV4UserV0D5BadgeV7versionSSvg",
+    .titleName="$s16TwitchGraphQLAPI20BroadcastBadgesQueryC4DataV4UserV0D5BadgeV5titleSSvg",
+    .imageName="$s16TwitchGraphQLAPI20BroadcastBadgesQueryC4DataV4UserV0D5BadgeV14imageUrlDoubleSSvg"
+};
+static const void *badge_user, *badge_optional_user;
+
+static bool badge_types(struct BadgeTypes *type) {
+    if(type->promise)return true;
+    type->query=meta(type->queryName);
+    type->data=meta(type->dataName);
+    type->badge=meta(type->badgeName);
+    type->array=cheer_array(cheer_option(type->badge));
+    type->optionalArray=cheer_option(type->array);
+    const void *(*conforms)(const void*,const void*)=dlsym(RTLD_DEFAULT,"swift_conformsToProtocol");
+    const void *protocol=ssn_resolve("$s9ApolloAPI12GraphQLQueryMp");
+    if(!sized(type->query,8)||!sized(type->data,8)||!type->optionalArray||!conforms||!protocol)return false;
+    type->witness=conforms(type->query,protocol);
+    Response promise=promise_meta(0,type->data,error_type);
+    if(!type->witness||promise.state||!sized(promise.value,8))return false;
+    type->promise=promise.value;
+    return true;
+}
+
+static id map_badges(uintptr_t owner,const struct BadgeTypes *type) {
+    PlaybackField list=(PlaybackField)ssn_resolve(type->listName);
+    PlaybackString set=(PlaybackString)ssn_resolve(type->setName);
+    PlaybackString version=(PlaybackString)ssn_resolve(type->versionName);
+    PlaybackString title=(PlaybackString)ssn_resolve(type->titleName);
+    PlaybackString image=(PlaybackString)ssn_resolve(type->imageName);
+    if(!list||!set||!version||!title||!image)return failed();
+
+    uintptr_t value=list(owner);
+    id boxed=cheer_present(&value,type->array)?bridge(&value,type->array):nil;
+    destroy(&value,type->optionalArray);
+    id rows=m0(c("NSMutableArray"),"new");
+    if(kind(boxed,"NSArray")) {
+        uintptr_t count=num(boxed,"count");
+        if(count>4096)count=4096;
+        for(uintptr_t index=0;index<count;index++) {
+            id element=at(boxed,index);
+            uintptr_t badge=0;
+            if(!cast(&badge,&element,objc_type,type->badge,0))continue;
+            id name=cheer_string(set,badge,80),revision=cheer_string(version,badge,80);
+            id label=cheer_string(title,badge,128),url=cheer_string(image,badge,2048);
+            destroy(&badge,type->badge);
+            if(name&&revision&&url) {
+                id row=m0(c("NSMutableDictionary"),"new");
+                put(row,"set",name);put(row,"version",revision);put(row,"url",url);
+                if(label)put(row,"title",label);
+                v1(rows,"addObject:",row);objc_release(row);
+            }
+            objc_release(name);objc_release(revision);objc_release(label);objc_release(url);
+        }
+    }
+    objc_release(boxed);
+    id result=m0(c("NSMutableDictionary"),"new");
+    put(result,"badges",rows);objc_release(rows);
+    return result;
+}
+
+static id SW map_global_badges(const void *value,void *context CTX) {
+    (void)context;
+    return map_badges(*(const uintptr_t*)value,&global_badges);
+}
+
+static id SW map_channel_badges(const void *value,void *context CTX) {
+    (void)context;
+    PlaybackField get_user=(PlaybackField)ssn_resolve("$s16TwitchGraphQLAPI20BroadcastBadgesQueryC4DataV4userAE4UserVSgvg");
+    if(!get_user)return failed();
+    uintptr_t user=get_user(*(const uintptr_t*)value);
+    id result=cheer_present(&user,badge_user)?map_badges(user,&channel_badges):failed();
+    destroy(&user,badge_optional_user);
+    return result;
+}
+
+id ssn_chat_badge_request(id channel,bool global) {
+    if(!ssn_playback_authorized()||!initialize())return nil;
+    id graph=m0(c("_TtC9TwitchKit9TKGraphQL"),"sharedInstance");
+    struct BadgeTypes *type=global?&global_badges:&channel_badges;
+    if(!graph||!badge_types(type))return nil;
+
+    uintptr_t query=0;
+    if(global) {
+        SW uintptr_t (*make)(const void * CTX)=(void*)ssn_resolve("$s16TwitchGraphQLAPI17GlobalBadgesQueryCACycfC");
+        if(make)query=make(type->query);
+    } else {
+        LabelsQueryInit make=(LabelsQueryInit)ssn_resolve("$s16TwitchGraphQLAPI20BroadcastBadgesQueryC6userIDACSS_tcfC");
+        if(!make||!kind(channel,"NSString")||!num(channel,"length")||num(channel,"length")>32)return nil;
+        if(!badge_optional_user) {
+            badge_user=meta("$s16TwitchGraphQLAPI20BroadcastBadgesQueryC4DataV4UserVMa");
+            badge_optional_user=cheer_option(badge_user);
+        }
+        if(!badge_optional_user)return nil;
+        Words2 userID=from_string(channel);
+        query=make(userID.a,userID.b,type->query);
+    }
+    if(!query)return nil;
+    Words2 client=client_getter(graph);
+    uintptr_t result=0;
+    fetch(&result,query,1,client.a,client.b,type->query,type->witness);
+    release_object(query);release_object(client.a);release_object(client.b);
+    id mapped=promise_objc(global?map_global_badges:map_channel_badges,NULL,error_avatar,NULL,type->promise,objc_type,objc_type,&result);
+    destroy(&result,type->promise);
+    if(!kind(mapped,"TWLPromise")){objc_release(mapped);return nil;}
+    return mapped;
+}

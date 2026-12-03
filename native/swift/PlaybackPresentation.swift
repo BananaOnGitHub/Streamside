@@ -75,6 +75,7 @@ enum ProfilePlaybackDisposition: Equatable { case covered, alreadyPlaying, previ
     @discardableResult func expand() -> Bool {
         guard !dockClosing, var current = item, current.mode == .docked, valid() else { return false }
         current.playback.zoom.setTheatre(true)
+        current.playback.chat.timeline.reopen()
         current.mode = .theatre; item = current; changed(.theatre)
         return true
     }

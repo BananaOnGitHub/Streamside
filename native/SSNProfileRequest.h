@@ -7,6 +7,7 @@ id ssn_profile_request(id channel,unsigned operation,id setting);
 id ssn_profile_avatar_request(uint32_t user_id);
 id ssn_chat_send_request(id channel,id message);
 id ssn_chat_cheer_request(id channel,bool global);
+id ssn_chat_badge_request(id channel,bool global);
 id ssn_chat_send_result(id object); // retained
 id ssn_profile_unbox(id object);
 id ssn_profile_notification_string(id object); // retained

@@ -4,24 +4,29 @@ import UIKit
 @MainActor
 struct TheatreChat: View {
     let channel: String?
+    let channelID: String
+    @ObservedObject var session: TheatreChatSession
+    @StateObject private var art = ChatArtworkStore()
     let canSend: Bool
     let send: @MainActor (String) async -> ChatDelivery
     let editingChanged: (Bool) -> Void
     @State private var status: TwitchGuestChat.Status = .connecting
-    @State private var timeline = TwitchChatTimeline()
     @State private var connectionID = UUID()
     @FocusState private var composerFocused: Bool
     @StateObject private var avatars: ChatAvatars
-    @StateObject private var art = ChatArtworkStore()
-    @State private var cheers = ChatCheerCatalogue()
-    @State private var cheersResolved = false
     let resolveCheers: @MainActor () async -> ChatCheerCatalogue
+    let resolveBadges: @MainActor () async -> (ChatBadgeCatalogue, Bool)
 
-    init(channel: String?, images: ChannelImageCache, resolveAvatar: @escaping ChatAvatars.Resolver,
+    init(channel: String?, channelID: String, session: TheatreChatSession,
+         images: ChannelImageCache, resolveAvatar: @escaping ChatAvatars.Resolver,
          canSend: Bool, send: @escaping @MainActor (String) async -> ChatDelivery,
          resolveCheers: @escaping @MainActor () async -> ChatCheerCatalogue,
+         resolveBadges: @escaping @MainActor () async -> (ChatBadgeCatalogue, Bool),
          editingChanged: @escaping (Bool) -> Void) {
         self.channel = channel
+        self.channelID = channelID
+        self.session = session
+        self.resolveBadges = resolveBadges
         self.canSend = canSend
         self.send = send
         self.resolveCheers = resolveCheers
@@ -31,33 +36,49 @@ struct TheatreChat: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            StreamChatTranscript(timeline: $timeline, statusText: statusText, listening: status == .listening,
+            StreamChatTranscript(timeline: $session.timeline, statusText: statusText, listening: status == .listening,
                                  avatars: avatars.images, requestAvatars: avatars.updateVisible,
-                                 dismissKeyboard: { composerFocused = false }, catalogue: cheers,
-                                 catalogueReady: cheersResolved, artwork: art.images, failedArtwork: art.failed,
+                                 dismissKeyboard: { composerFocused = false }, catalogue: session.cheers ?? ChatCheerCatalogue(),
+                                 catalogueReady: session.cheers != nil, emotes: session.emotes, badges: session.badges, artwork: art.images, failedArtwork: art.failed,
                                  requestArtwork: art.update, artworkActive: channel != nil)
             ChatComposer(available: canSend, focus: $composerFocused, send: send)
                 .layoutPriority(1)
         }
-        .onAppear { avatars.setActive(channel != nil); art.setActive(channel != nil) }
+        .onAppear {
+            avatars.setActive(channel != nil)
+            art.setActive(channel != nil)
+        }
         .onChange(of: channel) { avatars.setActive($0 != nil); art.setActive($0 != nil) }
         .onChange(of: composerFocused) { editingChanged($0) }
         .onDisappear { avatars.setActive(false); art.setActive(false); editingChanged(false) }
         .task(id: channel) {
-            guard channel != nil else { return }
+            guard channel != nil, !session.retired, session.cheers == nil else { return }
             let catalogue = await resolveCheers()
-            if !Task.isCancelled { cheers = catalogue; cheersResolved = true }
+            if !Task.isCancelled, !session.retired { session.cheers = catalogue }
+        }
+        .task(id: channel == nil ? nil : channelID) {
+            guard channel != nil, !session.retired else { return }
+            let catalogue = await ChatEmoteClient.shared.catalogue(channelID: channelID)
+            if !Task.isCancelled, !session.retired { session.emotes = catalogue }
+        }
+        .task(id: channel == nil ? nil : channelID) {
+            guard channel != nil, !session.retired, !session.badgesLoaded else { return }
+            let (catalogue, complete) = await resolveBadges()
+            if !Task.isCancelled, !session.retired {
+                session.badges = catalogue
+                session.badgesLoaded = complete
+            }
         }
         .task(id: channel) {
             let id = UUID()
             connectionID = id
             guard let channel else { return }
             await TwitchGuestChat.listen(channel: channel) { update in
-                guard connectionID == id, !Task.isCancelled else { return }
+                guard connectionID == id, !session.retired, !Task.isCancelled else { return }
                 switch update {
                 case .status(let next): if next != status { status = next }
                 case .events(let events):
-                    withTransaction(Transaction(animation: nil)) { timeline.apply(events) }
+                    withTransaction(Transaction(animation: nil)) { session.timeline.apply(events) }
                 }
             }
         }
@@ -119,6 +140,8 @@ struct StreamChatTranscript: View {
     let dismissKeyboard: () -> Void
     var catalogue = ChatCheerCatalogue()
     var catalogueReady = true
+    var emotes: ChatEmoteCatalogue? = nil
+    var badges = ChatBadgeCatalogue()
     var artwork: [ChatArtworkRequest: ChatArtwork] = [:]
     var failedArtwork: Set<ChatArtworkRequest> = []
     var requestArtwork: ([ChatArtworkRequest]) -> Void = { _ in }
@@ -159,6 +182,8 @@ struct StreamChatTranscript: View {
         .simultaneousGesture(TapGesture().onEnded { dismissKeyboard() })
         .onChange(of: catalogue) { _ in updateArtwork() }
         .onChange(of: catalogueReady) { _ in updateArtwork() }
+        .onChange(of: badges) { _ in updateArtwork() }
+        .onChange(of: emotes?.revision) { _ in updateArtwork() }
         .onChange(of: colorScheme) { _ in updateArtwork() }
         .onChange(of: artworkActive) { _ in updateArtwork() }
     }
@@ -279,8 +304,9 @@ struct StreamChatTranscript: View {
         if #available(iOS 18.0, *) {
             rows = timeline.messages.filter { visibleRowIDs.contains($0.id) }
         } else { rows = Array(timeline.messages.suffix(24)) }
-        requestArtwork(rows.reversed().flatMap {
-            richParts.parts($0, catalogue: catalogue, dark: colorScheme == .dark).compactMap(\.artwork)
+        requestArtwork(rows.reversed().flatMap { message in
+            badges.artwork(for: message.badges).map(\.artwork) + richParts.parts(message, catalogue: catalogue,
+                emotes: emotes, dark: colorScheme == .dark).flatMap(\.artworkRequests)
         })
     }
 
@@ -340,26 +366,39 @@ struct StreamChatTranscript: View {
         let author = Text(verbatim: message.author).bold().foregroundColor(color)
         return HStack(alignment: .top, spacing: 6) {
             avatar(message.userID.flatMap { avatars[$0] })
-            let parts = richParts.parts(message, catalogue: catalogue, dark: colorScheme == .dark)
+            let rowBadges = badges.artwork(for: message.badges)
+            let badgeTitles = rowBadges.map(\.title).joined(separator: ", ")
+            let label = (badgeTitles.isEmpty ? "" : badgeTitles + ", ") + message.author + ": " + message.body
+            let parts = richParts.parts(message, catalogue: catalogue, emotes: emotes, dark: colorScheme == .dark)
             if message.bits > 0 && !catalogueReady {
                 // Until themed metadata arrives we cannot identify a cheer
                 // token reliably. Keep normal chat live, reserve a neutral
                 // body slot for this rare row, and expose its original text
                 // to accessibility rather than flashing unparsed cheer text.
                 HStack(spacing: 4) {
+                    if !rowBadges.isEmpty { ChatBadgeStrip(badges: rowBadges, images: artwork) }
                     Text(verbatim: message.author + ":").bold().foregroundColor(color)
                     RoundedRectangle(cornerRadius: 4).fill(Color.secondary.opacity(0.12))
                         .frame(width: 66, height: 18)
                 }.font(.subheadline)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .accessibilityElement(children: .ignore)
-                    .accessibilityLabel(Text(verbatim: message.author + ": " + message.body))
+                    .accessibilityLabel(Text(verbatim: label))
             } else if parts.contains(where: { $0.artwork != nil }) {
-                ChatRichRow(author: message.author, authorColor: color, parts: parts, images: artwork,
+                ChatRichRow(author: message.author, authorColor: color, badges: rowBadges, parts: parts, images: artwork,
                             failed: failedArtwork, animate: artworkActive && isArtworkVisible(message.id))
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .accessibilityElement(children: .ignore)
-                    .accessibilityLabel(Text(verbatim: message.author + ": " + message.body))
+                    .accessibilityLabel(Text(verbatim: label))
+            } else if !rowBadges.isEmpty {
+                HStack(alignment: .top, spacing: 4) {
+                    ChatBadgeStrip(badges: rowBadges, images: artwork)
+                    Text("\(author): \(Text(verbatim: message.body))").font(.subheadline)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel(Text(verbatim: label))
             } else {
                 Text("\(author): \(Text(verbatim: message.body))")
                     .font(.subheadline)

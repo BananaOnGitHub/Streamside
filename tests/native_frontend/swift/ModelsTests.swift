@@ -247,7 +247,7 @@ import CoreGraphics
             "tiers": [1, 100, 500]]], "colors": [["bits": 100, "color": "#9C3EE8"]]])
         let parts = ChatRichText.parts(message, catalogue: catalogue, dark: true)
         let emotes = parts.compactMap { part -> String? in
-            if case .emote(let text, _) = part { return text }; return nil
+            if case .emote(let text, _, _) = part { return text }; return nil
         }
         precondition(emotes == ["Kappa", "Kappa", "Wave"])
         guard case .cheer(let word, let bits, let rgb, let artwork)? = parts.last else { fatalError("Themed cheer") }
@@ -270,11 +270,69 @@ import CoreGraphics
         print("PASS: Twitch emote ranges, Unicode, verified Bits tokens, tier colors, and channel artwork templates")
     }
 
+    static func chatCatalogues() {
+        let input = "@id=badge;badges=moderator/1,subscriber/12,invalid/,moderator/1 :reader!user@host PRIVMSG #fixture :Hello"
+        guard case .message(let message)? = TwitchChatMessages.parse(input, channel: "fixture").first else {
+            fatalError("Badge message")
+        }
+        precondition(message.badges.map(\.set) == ["moderator", "subscriber"])
+        var badges = ChatBadgeCatalogue()
+        let cdn = "https://static-cdn.jtvnw.net/badges/v1/"
+        badges.merge([
+            ["set": "moderator", "version": "1", "title": "Moderator", "url": cdn + "global-mod/2"],
+            ["set": "subscriber", "version": "12", "title": "Generic", "url": cdn + "generic/2"]
+        ])
+        badges.merge([
+            ["set": "subscriber", "version": "12", "title": "Channel subscriber", "url": cdn + "channel/2"],
+            ["set": "moderator", "version": "1", "title": "Invalid", "url": "https://cdn.betterttv.net/badges/v1/invalid/2"]
+        ])
+        precondition(badges.artwork(for: message.badges).map(\.title) == ["Moderator", "Channel subscriber"])
+
+        let seven = Data(#"""
+        {"emote_set":{"emotes":[
+            {"name":"WideWave","flags":0,"data":{"name":"Original","animated":true,"host":{"url":"//cdn.7tv.app/emote/fixture","files":[{"name":"2x.webp","static_name":"2x_static.webp","width":72,"height":36,"frame_count":2}]}}},
+            {"name":"HAT","flags":1,"data":{"animated":false,"host":{"url":"//cdn.7tv.app/emote/hat","files":[{"name":"1x.webp","width":30,"height":30}]}}},
+            {"name":"Unsafe","data":{"host":{"url":"//cdn.7tv.app.invalid/emote/unsafe","files":[{"name":"2x.webp"}]}}}
+        ]}}
+        """#.utf8)
+        let better = Data(#"""
+        {"sharedEmotes":[{"id":"shared","code":"Wave","imageType":"gif"}],
+         "channelEmotes":[{"id":"owned","code":"Wave","imageType":"png"}]}
+        """#.utf8)
+        let franker = Data(#"""
+        {"default_sets":[3],"sets":{
+           "3":{"emoticons":[{"name":"Tall","width":18,"height":36,"urls":{"1":"https://cdn.frankerfacez.com/emote/4/1"}}]},
+           "4":{"emoticons":[{"name":"Unused","urls":{"1":"https://cdn.frankerfacez.com/emote/3/1"}}]}
+        }}
+        """#.utf8)
+        let sevenTV = ChatEmoteProvider.sevenTV.decode(seven, room: true)!
+        let bttv = ChatEmoteProvider.betterTTV.decode(better, room: true)!
+        let ffz = ChatEmoteProvider.frankerFaceZ.decode(franker, room: false)!
+        precondition(sevenTV["Original"] == nil && sevenTV["Unsafe"] == nil)
+        precondition(sevenTV["WideWave"]?.artwork.animated?.lastPathComponent == "2x.webp")
+        precondition(sevenTV["WideWave"]?.artwork.still?.lastPathComponent == "2x_static.webp")
+        precondition(sevenTV["WideWave"]?.artwork.reservedAspectRatio == 2 && ffz["Tall"]?.artwork.reservedAspectRatio == 0.5)
+        precondition(bttv["Wave"]?.artwork.still?.path == "/emote/owned/2x" && ffz["Unused"] == nil)
+        var emotes = ChatEmoteCatalogue()
+        for set in [sevenTV, bttv, ffz] { emotes.entries.merge(set) { first, _ in first } }
+        emotes.entries["Kappa"] = bttv["Wave"]
+        let mixed = TwitchChatMessage(id: "mixed", login: "reader", displayName: "", color: nil,
+            body: "Kappa HAT WideWave  Wave Tall widewave WideWave,",
+            emotes: [.init(id: "25", start: 0, end: 4)])
+        let parts = ChatRichText.parts(mixed, catalogue: ChatCheerCatalogue(), emotes: emotes, dark: true)
+        guard case .emote("Kappa", let native, let overlays)? = parts.first else { fatalError("Twitch emote takes precedence") }
+        precondition(native.still?.path.contains("/25/") == true && overlays.map(\.code) == ["HAT"])
+        precondition(parts.last == .text(" widewave WideWave,"))
+        precondition(parts.flatMap(\.artworkRequests).count == 5)
+        print("PASS: Twitch chat badges and third-party emote catalogues, exact tokens, and zero-width layers")
+    }
+
     @MainActor static func main() async {
         localTestData()
         chatMessages()
         await chatBurstDelivery()
         chatRichText()
+        chatCatalogues()
         playerZoomGeometry()
         let suite = "dev.streamside.quality-models-fixture"
         let defaults = UserDefaults(suiteName: suite)!; defaults.removePersistentDomain(forName: suite)

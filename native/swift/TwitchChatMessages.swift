@@ -1,4 +1,5 @@
 import Foundation
+import Combine
 
 struct TwitchChatMessage: Identifiable, Equatable, Sendable {
     let id: String
@@ -10,6 +11,7 @@ struct TwitchChatMessage: Identifiable, Equatable, Sendable {
     var emotes: [ChatEmoteSpan] = []
     var bits: Int = 0
     var isFirstMessage = false
+    var badges: [TwitchChatBadge] = []
 
     var author: String {
         if displayName.isEmpty { return login }
@@ -94,7 +96,8 @@ enum TwitchChatMessages {
                                               color: color(tags["color"]), body: String(text), userID: userID,
                                               emotes: ChatRichText.spans(tags["emotes"], body: String(text)),
                                               bits: tags["bits"].flatMap { Int($0) }.flatMap { (1...100_000_000).contains($0) ? $0 : nil } ?? 0,
-                                              isFirstMessage: tags["first-msg"] == "1"))
+                                              isFirstMessage: tags["first-msg"] == "1",
+                                              badges: TwitchChatBadge.parse(tags["badges"])))
         case "CLEARMSG":
             guard inRoom, let id = identifier(tags["target-msg-id"]) else { return nil }
             return .removeMessage(id)
@@ -199,6 +202,11 @@ struct TwitchChatTimeline {
         held = nil
     }
 
+    mutating func reopen() {
+        held = nil
+        firstNewMessageID = nil
+    }
+
     mutating func apply(_ events: [TwitchChatEvent]) {
         live.apply(events)
         if held != nil {
@@ -256,5 +264,22 @@ actor TwitchChatBatchBuffer {
             pending.removeAll(keepingCapacity: true)
             if !batch.isEmpty { await publish(batch) }
         }
+    }
+}
+
+// Chat owns one rolling window per player. SwiftUI owns the socket and
+// scroll interaction, so collapsing the theatre does not retain a live feed.
+@MainActor
+final class TheatreChatSession: ObservableObject {
+    @Published var timeline = TwitchChatTimeline()
+    @Published var badges = ChatBadgeCatalogue()
+    @Published var emotes: ChatEmoteCatalogue?
+    @Published var cheers: ChatCheerCatalogue?
+    var badgesLoaded = false
+    private(set) var retired = false
+
+    func retire() {
+        retired = true
+        timeline = TwitchChatTimeline()
     }
 }

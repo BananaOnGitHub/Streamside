@@ -5,6 +5,7 @@ import Foundation
 final class TheatrePlayback: ObservableObject {
     let native: SSNPlayback?
     let zoom = PlayerZoomState()
+    let chat = TheatreChatSession()
     let localTest: LocalTestStream?
     @Published private(set) var contentGate: MarkedContentGate?
     @Published private(set) var qualities: [String] = []
@@ -103,6 +104,7 @@ final class TheatrePlayback: ObservableObject {
     func setMuted(_ muted: Bool) { if localTest != nil { self.muted = true; return }; native?.isMuted = muted; update() }
     func stop() {
         cancelled = true; requested = false
+        chat.retire()
         let gate = contentGate; contentGate = nil; gate?.close()
         if localTest != nil { phase = 0; return }
         native?.stop(); update()

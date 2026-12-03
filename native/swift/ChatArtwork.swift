@@ -30,7 +30,8 @@ actor ChatArtworkLoader {
     }
     func load(_ request: ChatArtworkRequest) async -> ChatArtwork? {
         for url in [request.animated, request.still].compactMap({ $0 }) {
-            guard !Task.isCancelled, ChatArtworkRequest.allowed(url) else { return nil }
+            guard !Task.isCancelled else { return nil }
+            guard ChatArtworkRequest.allowed(url) else { continue }
             do {
                 let (data, response) = try await session.data(from: url)
                 guard !Task.isCancelled, let http = response as? HTTPURLResponse, http.statusCode == 200,
@@ -57,7 +58,12 @@ actor ChatArtworkLoader {
             guard let cg = CGImageSourceCreateThumbnailAtIndex(source, index, options as CFDictionary) else { continue }
             let properties = CGImageSourceCopyPropertiesAtIndex(source, index, nil) as? [CFString: Any]
             let gif = properties?[kCGImagePropertyGIFDictionary] as? [CFString: Any]
-            let rawDelay = gif?[kCGImagePropertyGIFUnclampedDelayTime] as? Double ?? gif?[kCGImagePropertyGIFDelayTime] as? Double ?? 0.1
+            let webp = properties?[kCGImagePropertyWebPDictionary] as? [CFString: Any]
+            let gifDelay = gif?[kCGImagePropertyGIFUnclampedDelayTime] as? Double
+                ?? gif?[kCGImagePropertyGIFDelayTime] as? Double
+            let webpDelay = webp?[kCGImagePropertyWebPUnclampedDelayTime] as? Double
+                ?? webp?[kCGImagePropertyWebPDelayTime] as? Double
+            let rawDelay = gifDelay ?? webpDelay ?? 0.1
             duration += min(1, max(0.02, rawDelay.isFinite ? rawDelay : 0.1)) * Double(step)
             cost += cg.bytesPerRow * cg.height
             frames.append(UIImage(cgImage: cg))
@@ -192,6 +198,7 @@ struct ChatInlineLayout: Layout {
 struct ChatRichRow: View {
     let author: String
     let authorColor: Color
+    let badges: [ChatBadgeCatalogue.Badge]
     let parts: [ChatRichText.Part]
     let images: [ChatArtworkRequest: ChatArtwork]
     var failed: Set<ChatArtworkRequest> = []
@@ -200,6 +207,7 @@ struct ChatRichRow: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     var body: some View {
         ChatInlineLayout {
+            if !badges.isEmpty { ChatBadgeStrip(badges: badges, images: images).padding(.trailing, 4) }
             Text(verbatim: author + ": ").bold().foregroundColor(authorColor)
             ForEach(parts.indices, id: \.self) { index in
                 switch parts[index] {
@@ -208,8 +216,15 @@ struct ChatRichRow: View {
                     ForEach(words.indices, id: \.self) { index in
                         Text(verbatim: words[index])
                     }
-                case .emote(let original, let art):
+                case .emote(let original, let art, let overlays):
                     icon(art, original: original)
+                        .overlay {
+                            ForEach(overlays.indices, id: \.self) { index in
+                                let layer = overlays[index]
+                                // A pending overlay must not obscure a loaded base emote.
+                                if images[layer.artwork] != nil { icon(layer.artwork, original: layer.code) }
+                            }
+                        }
                 case .cheer(let original, let amount, let rgb, let art):
                     HStack(spacing: 2) {
                         icon(art, original: original)
@@ -222,11 +237,33 @@ struct ChatRichRow: View {
     }
     @ViewBuilder private func icon(_ key: ChatArtworkRequest, original: String) -> some View {
         let art = images[key]
-        let hint = key.reservedAspectRatio.isFinite && key.reservedAspectRatio > 0 ? key.reservedAspectRatio : 1
-        let ratio = max(0.25, min(4, art.map { $0.first.size.width / max(1, $0.first.size.height) } ?? CGFloat(hint)))
+        let natural = art.map { $0.first.size.width / max(1, $0.first.size.height) }
+        let ratio = max(0.25, min(4, key.reservedAspectRatio.map { CGFloat($0) } ?? natural ?? 1))
         let size = CGSize(width: iconHeight * ratio, height: iconHeight)
         ChatAnimatedArtwork(artwork: art, original: original, failed: failed.contains(key), animate: animate && !reduceMotion, displaySize: size)
             .frame(width: size.width, height: size.height)
             .clipped()
+    }
+}
+
+struct ChatBadgeStrip: View {
+    let badges: [ChatBadgeCatalogue.Badge]
+    let images: [ChatArtworkRequest: ChatArtwork]
+    @ScaledMetric(relativeTo: .subheadline) private var size: CGFloat = 15
+
+    var body: some View {
+        HStack(spacing: 3) {
+            ForEach(badges.indices, id: \.self) { index in
+                let badge = badges[index]
+                if let image = images[badge.artwork]?.first {
+                    Image(uiImage: image).resizable().scaledToFit()
+                        .frame(width: size, height: size)
+                } else {
+                    Color.clear.frame(width: size, height: size)
+                }
+            }
+        }
+        .frame(height: size + 3, alignment: .bottom)
+        .accessibilityHidden(true)
     }
 }

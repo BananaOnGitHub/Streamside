@@ -62,6 +62,27 @@ struct TheatreContent: View {
         }
         return catalogue
     }
+    @MainActor
+    private func resolveChatBadges() async -> (ChatBadgeCatalogue, Bool) {
+        let channelID = currentChannel.channelID
+        let global = SSNProfileRequest(badgeChannelID: channelID, global: true)
+        let room = channelID.isEmpty ? nil : SSNProfileRequest(badgeChannelID: channelID, global: false)
+        defer { global.cancel(); room?.cancel() }
+        while !Task.isCancelled, chatChannel != nil {
+            global.poll()
+            room?.poll()
+            if global.phase != 0, room?.phase != 0 {
+                var catalogue = ChatBadgeCatalogue()
+                for request in [global, room].compactMap({ $0 }) where request.phase == 1 {
+                    if let rows = request.result["badges"] as? [[String: String]] { catalogue.merge(rows) }
+                }
+                return (catalogue, global.phase == 1 && room?.phase == 1)
+            }
+            try? await Task.sleep(nanoseconds: 100_000_000)
+        }
+        return (ChatBadgeCatalogue(), false)
+    }
+
     private var chatSendAvailable: Bool {
         chatChannel != nil && !currentChannel.channelID.isEmpty
     }
@@ -165,8 +186,9 @@ struct TheatreContent: View {
                 Text("Chat opens after you continue.").font(.footnote).foregroundStyle(.secondary)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
-                TheatreChat(channel: chatChannel, images: services.images, resolveAvatar: resolveChatAvatar,
-                            canSend: chatSendAvailable, send: sendChatMessage, resolveCheers: resolveCheerCatalogue,
+                TheatreChat(channel: chatChannel, channelID: currentChannel.channelID, session: playback.chat,
+                            images: services.images, resolveAvatar: resolveChatAvatar, canSend: chatSendAvailable,
+                            send: sendChatMessage, resolveCheers: resolveCheerCatalogue, resolveBadges: resolveChatBadges,
                             editingChanged: setComposerEditing)
             }
         }

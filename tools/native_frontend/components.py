@@ -113,8 +113,8 @@ def verify(directory, revision=None):
             raise ValueError("Apple model/signature validation missing")
         if "PASS: mini-player dock geometry" not in compiler["model_tests"]:
             raise ValueError("Mini-player geometry validation missing")
-        if "PASS: Twitch emote ranges" not in compiler["model_tests"]:
-            raise ValueError("Rich chat parser validation missing")
+        if "PASS: Twitch emote ranges" not in compiler["model_tests"] or "PASS: Twitch chat badges and third-party emote catalogues" not in compiler["model_tests"]:
+            raise ValueError("Rich chat parser and catalogue validation missing")
         if "PASS: read-only chat parsing" not in compiler["model_tests"]:
             raise ValueError("Read-only chat parser validation missing")
         if "PASS: bounded burst delivery" not in compiler["model_tests"] or "PASS: theatre zoom focal geometry" not in compiler["model_tests"]:

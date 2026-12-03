@@ -482,7 +482,7 @@ final class PlayerInputTests: XCTestCase {
         open.tap()
         XCTAssertTrue(minimize.waitForExistence(timeout: 5)); assertDismissed(search)
         wait(ownership, label: "Starts: 1; same surface: yes")
-        let canvas = app.descendants(matching: .any)["player.video"].firstMatch
+        let canvas = app.buttons["player.video"].firstMatch
         let header = app.staticTexts["dock.fixture.geometry"]
         let title = app.staticTexts["dock.fixture.title"]
         let status = app.staticTexts["dock.fixture.status"]
@@ -499,14 +499,28 @@ final class PlayerInputTests: XCTestCase {
         composer.tap()
         // Verify native media and the controls share one reduced rectangle,
         // even if a hardware keyboard requires the owned short-viewport fixture.
+        var lastKeyboardLayout = "No settled frames sampled"
         let resized = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
-            guard canvas.exists, header.exists, title.exists else { return false }
-            let frame = canvas.frame
-            return frame.width < fullWidth - 15 && abs(frame.width / frame.height - 16.0 / 9.0) < 0.08 &&
-                header.frame.minY >= frame.maxY - 1 && header.value as? String == "Video matches header" &&
-                abs(header.frame.midY - title.frame.midY) < 5 && title.frame.minX > header.frame.maxX - 1
+            guard canvas.exists else { return false }
+            let videoFrame = canvas.frame
+            guard videoFrame.height > 0, videoFrame.width < fullWidth - 15 else {
+                lastKeyboardLayout = "Video \(videoFrame), full width \(fullWidth)"
+                return false
+            }
+            guard header.exists, title.exists else { return false }
+            // Each frame read can require a remote accessibility snapshot.
+            // Reuse the measured rectangles for all comparisons in this poll.
+            let headerFrame = header.frame
+            let titleFrame = title.frame
+            let alignment = header.value as? String
+            lastKeyboardLayout = "Video \(videoFrame), header \(headerFrame), title \(titleFrame), \(alignment ?? "no alignment value")"
+            return abs(videoFrame.width / videoFrame.height - 16.0 / 9.0) < 0.08 &&
+                headerFrame.minY >= videoFrame.maxY - 1 && alignment == "Video matches header" &&
+                abs(headerFrame.midY - titleFrame.midY) < 5 && titleFrame.minX > headerFrame.maxX - 1
         }, object: nil)
-        XCTAssertEqual(XCTWaiter.wait(for: [resized], timeout: 5), .completed, "Keyboard-sized video and controls must stay aligned, with a single detail row")
+        let keyboardLayout = XCTWaiter.wait(for: [resized], timeout: 15)
+        XCTAssertEqual(keyboardLayout, .completed,
+            "Keyboard-sized video and controls must stay aligned, with a single detail row. \(lastKeyboardLayout)")
         // Scroll the actual compact details (not the chat or feed) to reach the status.
         let origin = app.coordinate(withNormalizedOffset: CGVector(dx: 0, dy: 0))
         let rowY = header.frame.midY - app.frame.minY

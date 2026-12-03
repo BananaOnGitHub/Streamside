@@ -9,10 +9,20 @@ private final class ChatArtworkRedirect: NSObject, URLSessionTaskDelegate, @unch
     }
 }
 
-struct ChatArtwork: @unchecked Sendable {
-    let image: UIImage
+final class ChatArtwork: @unchecked Sendable {
     let first: UIImage
+    let frames: [CGImage]
+    let keyTimes: [NSNumber]
+    let duration: TimeInterval
     let cost: Int
+
+    init(frames: [CGImage], offsets: [TimeInterval], duration: TimeInterval, cost: Int) {
+        first = UIImage(cgImage: frames[0])
+        self.frames = frames
+        self.duration = duration
+        self.cost = cost
+        keyTimes = offsets.map { NSNumber(value: $0 / duration) } + [1]
+    }
 }
 
 actor ChatArtworkLoader {
@@ -42,35 +52,79 @@ actor ChatArtworkLoader {
         }
         return nil
     }
-    // Frames are downsampled, not forced into a square. Limit decoded memory
-    // even for malformed/oversized GIFs and retain the first frame for Reduce Motion.
+    // Keep fast animations intact by trading decoded resolution for frames.
+    // Exceptionally long sequences are sampled within the same memory budget,
+    // preserving the elapsed time between the frames that remain.
     static func decode(_ data: Data) -> ChatArtwork? {
-        guard data.count <= 1_500_000, let source = CGImageSourceCreateWithData(data as CFData, nil),
-              CGImageSourceGetCount(source) > 0 else { return nil }
+        guard data.count <= 1_500_000, let source = CGImageSourceCreateWithData(data as CFData, nil) else { return nil }
         let count = CGImageSourceGetCount(source)
+        guard count > 0 else { return nil }
+        let timingCount = count <= 1024 ? count : 1
+        let retained = min(timingCount, 180)
+        let budget = 2_000_000
+        let maxPixelSize = (1...84).last { pixels in
+            let rowBytes = ((pixels * 4 + 63) / 64) * 64
+            return rowBytes * pixels * retained <= budget
+        } ?? 1
         let options: [CFString: Any] = [kCGImageSourceCreateThumbnailFromImageAlways: true,
-                                        kCGImageSourceThumbnailMaxPixelSize: 84,
+                                        kCGImageSourceThumbnailMaxPixelSize: maxPixelSize,
                                         kCGImageSourceCreateThumbnailWithTransform: true,
                                         kCGImageSourceShouldCacheImmediately: true]
-        var frames: [UIImage] = [], duration = 0.0, cost = 0
-        let step = max(1, (count + 47) / 48)
-        for index in stride(from: 0, to: count, by: step).prefix(48) {
-            guard let cg = CGImageSourceCreateThumbnailAtIndex(source, index, options as CFDictionary) else { continue }
-            let properties = CGImageSourceCopyPropertiesAtIndex(source, index, nil) as? [CFString: Any]
-            let gif = properties?[kCGImagePropertyGIFDictionary] as? [CFString: Any]
-            let webp = properties?[kCGImagePropertyWebPDictionary] as? [CFString: Any]
-            let gifDelay = gif?[kCGImagePropertyGIFUnclampedDelayTime] as? Double
-                ?? gif?[kCGImagePropertyGIFDelayTime] as? Double
-            let webpDelay = webp?[kCGImagePropertyWebPUnclampedDelayTime] as? Double
-                ?? webp?[kCGImagePropertyWebPDelayTime] as? Double
-            let rawDelay = gifDelay ?? webpDelay ?? 0.1
-            duration += min(1, max(0.02, rawDelay.isFinite ? rawDelay : 0.1)) * Double(step)
-            cost += cg.bytesPerRow * cg.height
-            frames.append(UIImage(cgImage: cg))
+        let webPDelays = webPFrameDelays(data, expected: timingCount)
+        var frames: [CGImage] = [], offsets: [TimeInterval] = []
+        var duration = 0.0, cost = 0
+        for index in 0..<timingCount {
+            guard !Task.isCancelled else { return nil }
+            if index == frames.count * timingCount / retained {
+                guard let frame = CGImageSourceCreateThumbnailAtIndex(source, index, options as CFDictionary) else { return nil }
+                cost += frame.bytesPerRow * frame.height
+                guard cost <= budget else { return nil }
+                offsets.append(duration)
+                frames.append(frame)
+            }
+            let delay = webPDelays?[index] ?? imageDelay(source, index: index)
+            duration += min(10, delay.isFinite && delay > 0 ? delay : 0.1)
         }
-        guard let first = frames.first, cost <= 2_000_000 else { return nil }
-        let image = frames.count > 1 ? UIImage.animatedImage(with: frames, duration: duration) ?? first : first
-        return ChatArtwork(image: image, first: first, cost: cost)
+        guard !frames.isEmpty else { return nil }
+        return ChatArtwork(frames: frames, offsets: offsets, duration: duration, cost: cost)
+    }
+
+    private static func imageDelay(_ source: CGImageSource, index: Int) -> TimeInterval {
+        let properties = CGImageSourceCopyPropertiesAtIndex(source, index, nil) as? [CFString: Any]
+        let gif = properties?[kCGImagePropertyGIFDictionary] as? [CFString: Any]
+        let webp = properties?[kCGImagePropertyWebPDictionary] as? [CFString: Any]
+        let png = properties?[kCGImagePropertyPNGDictionary] as? [CFString: Any]
+        let gifDelay = gif?[kCGImagePropertyGIFUnclampedDelayTime] as? Double
+            ?? gif?[kCGImagePropertyGIFDelayTime] as? Double
+        let webpDelay = webp?[kCGImagePropertyWebPUnclampedDelayTime] as? Double
+            ?? webp?[kCGImagePropertyWebPDelayTime] as? Double
+        let pngDelay = png?[kCGImagePropertyAPNGUnclampedDelayTime] as? Double
+            ?? png?[kCGImagePropertyAPNGDelayTime] as? Double
+        return gifDelay ?? webpDelay ?? pngDelay ?? 0.1
+    }
+
+    // The RIFF animation frame header stores duration in milliseconds.
+    // ImageIO still owns decoding and compositing the actual frame pixels.
+    private static func webPFrameDelays(_ data: Data, expected: Int) -> [TimeInterval]? {
+        guard expected > 1 else { return nil }
+        return data.withUnsafeBytes { (bytes: UnsafeRawBufferPointer) -> [TimeInterval]? in
+            guard bytes.count >= 12, bytes[0..<4].elementsEqual("RIFF".utf8),
+                  bytes[8..<12].elementsEqual("WEBP".utf8) else { return nil }
+            var cursor = 12
+            var delays: [TimeInterval] = []
+            while cursor + 8 <= bytes.count {
+                let length = Int(bytes.loadUnaligned(fromByteOffset: cursor + 4, as: UInt32.self).littleEndian)
+                let start = cursor + 8
+                guard length <= bytes.count - start else { return nil }
+                if bytes[cursor..<(cursor + 4)].elementsEqual("ANMF".utf8) {
+                    guard length >= 16, delays.count < expected else { return nil }
+                    let ms = Int(bytes[start + 12]) | Int(bytes[start + 13]) << 8 | Int(bytes[start + 14]) << 16
+                    delays.append(Double(ms) / 1000)
+                }
+                cursor = start + length + (length & 1)
+            }
+            return delays.count == expected ? delays : nil
+        }
     }
 }
 
@@ -106,7 +160,7 @@ final class ChatArtworkStore: ObservableObject {
                 guard active, !Task.isCancelled else { break }
                 attempted[key] = ProcessInfo.processInfo.systemUptime
                 order.removeAll { $0 == key }; order.append(key)
-                if let art { failed.remove(key); images[key] = art; SSNChatArtEvent(art.image.images == nil ? 4 : 5) }
+                if let art { failed.remove(key); images[key] = art; SSNChatArtEvent(art.frames.count == 1 ? 4 : 5) }
                 else { failed.insert(key); SSNChatArtEvent(6) }
                 while order.count > 96 || images.values.reduce(0, { $0 + $1.cost }) > 12 * 1024 * 1024 {
                     let evicted = order.removeFirst()
@@ -122,12 +176,36 @@ final class ChatArtworkStore: ObservableObject {
     }
 }
 
-// UIImageView's default intrinsic size is the decoded pixel size, not the
-// inline display size. Suppress that intrinsic size so UIKit cannot overflow
-// the dimensions measured by the SwiftUI wrapping layout.
-final class ChatInlineImageView: UIImageView {
-    override var intrinsicContentSize: CGSize {
-        CGSize(width: UIView.noIntrinsicMetric, height: UIView.noIntrinsicMetric)
+// Core Animation applies discrete frames at their source timestamps.
+final class ChatInlineArtworkView: UIView {
+    private var artwork: ChatArtwork?
+    private var animateArtwork = false
+    private let animationKey = "chat.frames"
+
+    func show(_ next: ChatArtwork?, animated: Bool) {
+        guard artwork !== next || animateArtwork != animated else { return }
+        artwork = next
+        animateArtwork = animated
+        layer.contentsGravity = .resizeAspect
+        layer.contents = next?.first.cgImage
+        updateAnimation()
+    }
+
+    override func didMoveToWindow() {
+        super.didMoveToWindow()
+        updateAnimation()
+    }
+
+    private func updateAnimation() {
+        layer.removeAnimation(forKey: animationKey)
+        guard window != nil, animateArtwork, let artwork, artwork.frames.count > 1 else { return }
+        let animation = CAKeyframeAnimation(keyPath: "contents")
+        animation.calculationMode = .discrete
+        animation.values = artwork.frames
+        animation.keyTimes = artwork.keyTimes
+        animation.duration = artwork.duration
+        animation.repeatCount = .infinity
+        layer.add(animation, forKey: animationKey)
     }
 }
 
@@ -137,28 +215,26 @@ struct ChatAnimatedArtwork: UIViewRepresentable {
     let failed: Bool
     let animate: Bool
     let displaySize: CGSize
-    func makeUIView(context: Context) -> ChatInlineImageView {
-        let view = ChatInlineImageView()
-        view.contentMode = .scaleAspectFit
+    func makeUIView(context: Context) -> ChatInlineArtworkView {
+        let view = ChatInlineArtworkView()
         view.clipsToBounds = true
         view.isAccessibilityElement = true
         view.accessibilityTraits = .image
         view.accessibilityIdentifier = "chat.artwork-slot"
         return view
     }
-    func sizeThatFits(_ proposal: ProposedViewSize, uiView: ChatInlineImageView, context: Context) -> CGSize? {
+    func sizeThatFits(_ proposal: ProposedViewSize, uiView: ChatInlineArtworkView, context: Context) -> CGSize? {
         displaySize
     }
-    func updateUIView(_ view: ChatInlineImageView, context: Context) {
-        let image = artwork.map { animate ? $0.image : $0.first }
-        if view.image !== image { view.image = image }
+    func updateUIView(_ view: ChatInlineArtworkView, context: Context) {
+        view.show(artwork, animated: animate)
         view.backgroundColor = artwork == nil ? UIColor.secondaryLabel.withAlphaComponent(failed ? 0.20 : 0.10) : .clear
         view.layer.cornerRadius = artwork == nil ? 4 : 0
         view.accessibilityLabel = original
         view.accessibilityValue = artwork != nil ? "Artwork loaded" : (failed ? "Artwork unavailable" : "Artwork pending")
     }
-    static func dismantleUIView(_ view: ChatInlineImageView, coordinator: ()) {
-        view.stopAnimating(); view.image = nil
+    static func dismantleUIView(_ view: ChatInlineArtworkView, coordinator: ()) {
+        view.show(nil, animated: false)
     }
 }
 
@@ -198,7 +274,6 @@ struct ChatInlineLayout: Layout {
 struct ChatRichRow: View {
     let author: String
     let authorColor: Color
-    let badges: [ChatBadgeCatalogue.Badge]
     let parts: [ChatRichText.Part]
     let images: [ChatArtworkRequest: ChatArtwork]
     var failed: Set<ChatArtworkRequest> = []
@@ -207,7 +282,6 @@ struct ChatRichRow: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     var body: some View {
         ChatInlineLayout {
-            if !badges.isEmpty { ChatBadgeStrip(badges: badges, images: images).padding(.trailing, 4) }
             Text(verbatim: author + ": ").bold().foregroundColor(authorColor)
             ForEach(parts.indices, id: \.self) { index in
                 switch parts[index] {

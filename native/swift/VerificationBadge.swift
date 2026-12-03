@@ -45,6 +45,7 @@ struct VerifiedChannelName: View {
 
 struct GeneralSettings: View {
     @AppStorage(VerificationStyle.preferenceKey) private var stored = VerificationStyle.twitch.rawValue
+    @AppStorage(ChatPreferences.thirdPartyEmotesKey) private var thirdPartyEmotes = true
     var body: some View {
         Form {
             Section {
@@ -58,6 +59,8 @@ struct GeneralSettings: View {
                         }.tag(style.rawValue)
                     }
                 }.pickerStyle(.menu).accessibilityIdentifier("verification.style")
+                Toggle("Third-party emotes", isOn: $thirdPartyEmotes)
+                    .accessibilityIdentifier("chat.third-party-emotes")
             }
         }
         .navigationTitle("General").navigationBarTitleDisplayMode(.inline)

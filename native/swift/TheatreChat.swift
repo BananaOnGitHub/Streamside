@@ -7,6 +7,7 @@ struct TheatreChat: View {
     let channelID: String
     @ObservedObject var session: TheatreChatSession
     @StateObject private var art = ChatArtworkStore()
+    @AppStorage(ChatPreferences.thirdPartyEmotesKey) private var thirdPartyEmotes = true
     let canSend: Bool
     let send: @MainActor (String) async -> ChatDelivery
     let editingChanged: (Bool) -> Void
@@ -39,7 +40,8 @@ struct TheatreChat: View {
             StreamChatTranscript(timeline: $session.timeline, statusText: statusText, listening: status == .listening,
                                  avatars: avatars.images, requestAvatars: avatars.updateVisible,
                                  dismissKeyboard: { composerFocused = false }, catalogue: session.cheers ?? ChatCheerCatalogue(),
-                                 catalogueReady: session.cheers != nil, emotes: session.emotes, badges: session.badges, artwork: art.images, failedArtwork: art.failed,
+                                 catalogueReady: session.cheers != nil, emotes: thirdPartyEmotes ? session.emotes : nil,
+                                 badges: session.badges, artwork: art.images, failedArtwork: art.failed,
                                  requestArtwork: art.update, artworkActive: channel != nil)
             ChatComposer(available: canSend, focus: $composerFocused, send: send)
                 .layoutPriority(1)
@@ -56,8 +58,8 @@ struct TheatreChat: View {
             let catalogue = await resolveCheers()
             if !Task.isCancelled, !session.retired { session.cheers = catalogue }
         }
-        .task(id: channel == nil ? nil : channelID) {
-            guard channel != nil, !session.retired else { return }
+        .task(id: channel != nil && thirdPartyEmotes ? channelID : nil) {
+            guard channel != nil, thirdPartyEmotes, !session.retired else { return }
             let catalogue = await ChatEmoteClient.shared.catalogue(channelID: channelID)
             if !Task.isCancelled, !session.retired { session.emotes = catalogue }
         }
@@ -364,9 +366,10 @@ struct StreamChatTranscript: View {
                   blue: Double(rgb & 255) / 255)
         } ?? .primary
         let author = Text(verbatim: message.author).bold().foregroundColor(color)
+        let rowBadges = badges.artwork(for: message.badges)
         return HStack(alignment: .top, spacing: 6) {
+            if !rowBadges.isEmpty { ChatBadgeStrip(badges: rowBadges, images: artwork) }
             avatar(message.userID.flatMap { avatars[$0] })
-            let rowBadges = badges.artwork(for: message.badges)
             let badgeTitles = rowBadges.map(\.title).joined(separator: ", ")
             let label = (badgeTitles.isEmpty ? "" : badgeTitles + ", ") + message.author + ": " + message.body
             let parts = richParts.parts(message, catalogue: catalogue, emotes: emotes, dark: colorScheme == .dark)
@@ -376,7 +379,6 @@ struct StreamChatTranscript: View {
                 // body slot for this rare row, and expose its original text
                 // to accessibility rather than flashing unparsed cheer text.
                 HStack(spacing: 4) {
-                    if !rowBadges.isEmpty { ChatBadgeStrip(badges: rowBadges, images: artwork) }
                     Text(verbatim: message.author + ":").bold().foregroundColor(color)
                     RoundedRectangle(cornerRadius: 4).fill(Color.secondary.opacity(0.12))
                         .frame(width: 66, height: 18)
@@ -385,25 +387,17 @@ struct StreamChatTranscript: View {
                     .accessibilityElement(children: .ignore)
                     .accessibilityLabel(Text(verbatim: label))
             } else if parts.contains(where: { $0.artwork != nil }) {
-                ChatRichRow(author: message.author, authorColor: color, badges: rowBadges, parts: parts, images: artwork,
+                ChatRichRow(author: message.author, authorColor: color, parts: parts, images: artwork,
                             failed: failedArtwork, animate: artworkActive && isArtworkVisible(message.id))
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .accessibilityElement(children: .ignore)
                     .accessibilityLabel(Text(verbatim: label))
-            } else if !rowBadges.isEmpty {
-                HStack(alignment: .top, spacing: 4) {
-                    ChatBadgeStrip(badges: rowBadges, images: artwork)
-                    Text("\(author): \(Text(verbatim: message.body))").font(.subheadline)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .accessibilityElement(children: .ignore)
-                .accessibilityLabel(Text(verbatim: label))
             } else {
                 Text("\(author): \(Text(verbatim: message.body))")
                     .font(.subheadline)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .fixedSize(horizontal: false, vertical: true)
+                    .accessibilityLabel(Text(verbatim: label))
             }
         }
     }

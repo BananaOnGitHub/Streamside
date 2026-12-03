@@ -12,6 +12,9 @@ struct ChatComposer: View {
     let send: @MainActor (String) async -> ChatDelivery
     @State private var draft = ""
     @State private var feedback: String?
+    @State private var recoverableDraft: String?
+    @State private var submittedDraft: String?
+    @State private var editedWhileSending = false
     @State private var sending: Task<Void, Never>?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
@@ -26,8 +29,16 @@ struct ChatComposer: View {
         let tooLong = text.utf16.count > 500
         VStack(alignment: .leading, spacing: 4) {
             if let note = tooLong ? "Messages can be up to 500 characters." : feedback {
-                Text(note).font(.caption).foregroundStyle(.secondary)
-                    .accessibilityIdentifier("chat.send-status")
+                HStack {
+                    Text(note).foregroundStyle(.secondary).accessibilityIdentifier("chat.send-status")
+                    if let recoverableDraft, draft.isEmpty, available, sending == nil {
+                        Button("Restore draft") {
+                            draft = recoverableDraft
+                            self.recoverableDraft = nil
+                            feedback = nil
+                        }
+                    }
+                }.font(.caption)
             }
             if #available(iOS 26.0, *), !reduceTransparency {
                 GlassEffectContainer(spacing: 6) {
@@ -39,7 +50,6 @@ struct ChatComposer: View {
         }
         .padding(.horizontal, 14)
         .padding(.vertical, 6)
-        .onChange(of: draft) { _ in if sending == nil { feedback = nil } }
         .onChange(of: available) { enabled in
             if !enabled {
                 focus.wrappedValue = false
@@ -55,8 +65,14 @@ struct ChatComposer: View {
     private func controls(text: String, tooLong: Bool) -> some View {
         let sendingMessage = sending != nil
         let showSend = sendingMessage || !text.isEmpty
+        let draftInput = Binding(get: { draft }, set: { value in
+            guard draft != value else { return }
+            draft = value
+            if sending != nil { editedWhileSending = true }
+            else if recoverableDraft == nil { feedback = nil }
+        })
         return HStack(alignment: .bottom, spacing: 8) {
-            TextField(available ? "Send a message" : "Chat is unavailable", text: $draft, axis: .vertical)
+            TextField(available ? "Send a message" : "Chat is unavailable", text: draftInput, axis: .vertical)
                 .lineLimit(1...3)
                 .focused(focus)
                 .textFieldStyle(.plain)
@@ -105,27 +121,39 @@ struct ChatComposer: View {
         let text = message
         guard available, sending == nil, !text.isEmpty, text.utf16.count <= 500 else { return }
         feedback = nil
-        let submittedDraft = draft
+        recoverableDraft = nil
+        submittedDraft = draft
+        editedWhileSending = false
+        draft = ""
         sending = Task {
             let result = await send(text)
             guard !Task.isCancelled else { return }
-            sending = nil
-            switch result {
-            case .sent:
-                if draft == submittedDraft { draft = "" }
-            case .rejected:
-                feedback = "Twitch didn’t accept this message."
-            case .unconfirmed:
-                feedback = "Delivery couldn’t be confirmed."
-            }
+            finishSend(result)
+        }
+    }
+
+    private func finishSend(_ result: ChatDelivery) {
+        let submitted = submittedDraft
+        submittedDraft = nil
+        sending = nil
+        switch result {
+        case .sent: break
+        case .rejected:
+            feedback = "Twitch didn’t accept this message."
+            if !editedWhileSending, let submitted { draft = submitted }
+            else { recoverableDraft = submitted }
+        case .unconfirmed:
+            // Twitch may have posted the message even without a receipt.
+            // Keep it recoverable without putting it back in the send field.
+            feedback = "Delivery couldn’t be confirmed."
+            recoverableDraft = submitted
         }
     }
 
     private func cancelSend() {
         guard let sending else { return }
         sending.cancel()
-        self.sending = nil
-        feedback = "Delivery couldn’t be confirmed."
+        finishSend(.unconfirmed)
     }
 }
 

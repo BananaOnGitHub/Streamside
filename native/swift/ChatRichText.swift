@@ -1,5 +1,9 @@
 import Foundation
 
+enum ChatPreferences {
+    static let thirdPartyEmotesKey = "streamside.chat.thirdPartyEmotes"
+}
+
 struct ChatEmoteSpan: Equatable, Sendable {
     let id: String
     let start: Int

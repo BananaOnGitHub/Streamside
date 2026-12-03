@@ -386,6 +386,12 @@ final class PlayerInputTests: XCTestCase {
         send.press(forDuration: 0.6)
         let loading = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == %@", "Sending"), object: send)
         XCTAssertEqual(XCTWaiter.wait(for: [loading], timeout: 5), .completed)
+        let clearedDraft = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+            let value = input.value as? String
+            return value == nil || value == "" || value == "Send a message"
+        }, object: nil)
+        XCTAssertEqual(XCTWaiter.wait(for: [clearedDraft], timeout: 10), .completed,
+            "The submitted draft should clear while the server reply is still pending")
         XCTAssertTrue(send.isEnabled, "The glass button retains its interaction state while awaiting delivery")
         XCTAssertEqual(send.frame.width, buttonSize.width, accuracy: 1)
         XCTAssertEqual(send.frame.height, buttonSize.height, accuracy: 1)
@@ -455,7 +461,7 @@ final class PlayerInputTests: XCTestCase {
         XCTAssertEqual(loadedFrames, pendingFrames, "Square artwork must fill its reserved inline slots without reflow")
         XCTAssertEqual(squareAmount.frame, initialAmountFrame)
         XCTAssertEqual(square.frame, initialRow)
-        print("CHAT_RICH_TEXT PASS: decoded GIF and PNG, nonsquare inline artwork, accessible original message, pending slots fill without text flash or reflow")
+        print("CHAT_RICH_TEXT PASS: variable GIF and WebP timing, nonsquare inline artwork, accessible original message, pending slots fill without text flash or reflow")
         app.buttons["Receive burst"].tap()
         let burstLast = app.staticTexts["Reader: Message 1096"]
         let burstVisible = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
@@ -890,6 +896,15 @@ final class PlayerInputTests: XCTestCase {
         for (option, identifier) in [("VERIFIEDBTW", "verification.verifiedbtw"), ("Off", ""), ("Twitch", "verification.twitch")] {
             app.buttons["General settings"].tap()
             XCTAssertFalse(app.descendants(matching: .any)["profile.accent-picker"].firstMatch.exists)
+            let thirdParty = app.switches["chat.third-party-emotes"]
+            XCTAssertTrue(thirdParty.waitForExistence(timeout: 5))
+            if option == "VERIFIEDBTW" {
+                XCTAssertEqual(thirdParty.value as? String, "1", "Third-party emotes are enabled by default")
+                thirdParty.tap()
+            } else if option == "Off" {
+                XCTAssertEqual(thirdParty.value as? String, "0", "The option must persist after closing General")
+                thirdParty.tap()
+            }
             let picker = app.buttons["verification.style"].firstMatch
             XCTAssertTrue(picker.waitForExistence(timeout: 5)); picker.tap()
             let choice = app.buttons[option].firstMatch

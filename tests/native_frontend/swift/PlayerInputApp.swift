@@ -431,19 +431,25 @@ private struct ChatReadingFixture: View {
         let first = renderer.image { context in context.cgContext.setFillColor(UIColor.red.cgColor); context.cgContext.fill(CGRect(x: 0, y: 0, width: 48, height: 24)) }
         let second = renderer.image { context in context.cgContext.setFillColor(UIColor.blue.cgColor); context.cgContext.fill(CGRect(x: 0, y: 0, width: 48, height: 24)) }
         let bytes = NSMutableData()
-        guard let writer = CGImageDestinationCreateWithData(bytes as CFMutableData, "com.compuserve.gif" as CFString, 2, nil),
+        let frameCount = 64
+        guard let writer = CGImageDestinationCreateWithData(bytes as CFMutableData, "com.compuserve.gif" as CFString, frameCount, nil),
               let firstCG = first.cgImage, let secondCG = second.cgImage else { return [:] }
-        let properties = [kCGImagePropertyGIFDictionary: [kCGImagePropertyGIFDelayTime: 0.15]] as CFDictionary
-        CGImageDestinationAddImage(writer, firstCG, properties)
-        CGImageDestinationAddImage(writer, secondCG, properties)
+        for index in 0..<frameCount {
+            let even = index.isMultiple(of: 2)
+            let properties = [kCGImagePropertyGIFDictionary: [kCGImagePropertyGIFDelayTime: even ? 0.03 : 0.07]] as CFDictionary
+            CGImageDestinationAddImage(writer, even ? firstCG : secondCG, properties)
+        }
         guard CGImageDestinationFinalize(writer), let art = ChatArtworkLoader.decode(bytes as Data),
-              art.image.images?.count == 2, art.first.size.width == 2 * art.first.size.height,
-              let png = first.pngData(), let still = ChatArtworkLoader.decode(png), still.image.images == nil else { return [:] }
+              art.frames.count == frameCount, art.keyTimes.count == frameCount + 1,
+              abs(art.duration - 3.2) < 0.01, abs(art.keyTimes[1].doubleValue * art.duration - 0.03) < 0.001,
+              art.first.size.width == 2 * art.first.size.height,
+              let png = first.pngData(), let still = ChatArtworkLoader.decode(png), still.frames.count == 1 else { return [:] }
         // Two solid-color 40 × 20 frames generated with libwebp for the
         // animated 7TV format, with no provider network dependency.
-        let webp = Data(base64Encoded: "UklGRoQAAABXRUJQVlA4WAoAAAACAAAAJwAAEwAAQU5JTQYAAAAAAAAAAABBTk1GKAAAAAAAAAAAACcAABMAAJYAAAJWUDhMDwAAAC8nwAQABxD9j/4HIqL/AQBBTk1GKAAAAAAAAAAAACcAABMAAJYAAAJWUDhMDwAAAC8nwAQABxDR//4HIqL/AQA=")!
+        let webp = Data(base64Encoded: "UklGRoQAAABXRUJQVlA4WAoAAAACAAAAJwAAEwAAQU5JTQYAAAAAAAAAAABBTk1GKAAAAAAAAAAAACcAABMAAB4AAAJWUDhMDwAAAC8nwAQABxD9j/4HIqL/AQBBTk1GKAAAAAAAAAAAACcAABMAAEYAAAJWUDhMDwAAAC8nwAQABxDR//4HIqL/AQA=")!
         guard let animatedWebP = ChatArtworkLoader.decode(webp),
-              animatedWebP.image.images?.count == 2,
+              animatedWebP.frames.count == 2, animatedWebP.keyTimes.count == 3,
+              abs(animatedWebP.duration - 0.10) < 0.001, abs(animatedWebP.keyTimes[1].doubleValue - 0.30) < 0.001,
               animatedWebP.first.size.width == 2 * animatedWebP.first.size.height else { return [:] }
         let catalogue = ChatReadingFixture.fixtureCatalogue()
         guard let cheer = catalogue.cheer("Themed100", dark: false)?.2,

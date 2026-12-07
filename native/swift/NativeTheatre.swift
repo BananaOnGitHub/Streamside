@@ -88,10 +88,11 @@ struct TheatreContent: View {
     }
 
     @MainActor
-    private func sendChatMessage(_ message: String) async -> ChatDelivery {
+    private func sendChatMessage(_ message: String, replyToMessageID: String?) async -> ChatDelivery {
         guard !Task.isCancelled, chatSendAvailable, SSNNavigationPermitted(),
               UIApplication.shared.applicationState == .active else { return .unconfirmed }
-        let request = SSNProfileRequest(chatChannelID: currentChannel.channelID, message: message)
+        let request = SSNProfileRequest(chatChannelID: currentChannel.channelID, message: message,
+                                        replyToMessageID: replyToMessageID)
         defer { request.cancel() }
         while !Task.isCancelled, chatSendAvailable {
             request.poll()

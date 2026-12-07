@@ -270,6 +270,18 @@ import CoreGraphics
         print("PASS: Twitch emote ranges, Unicode, verified Bits tokens, tier colors, and channel artwork templates")
     }
 
+    static func replyTarget() {
+        let message = TwitchChatMessage(id: "e6b7c3d1-4d2a-432e-93b4-2adcbff0a672", login: "reader",
+            displayName: "芸術家", color: nil, body: String(repeating: "😀", count: 200))
+        let target = ChatReplyTarget(message)!
+        precondition(target.id == message.id && target.author == "芸術家 (reader)" && target.excerpt.count == 160)
+        precondition(target.isRemoved(by: .removeMessage(message.id)) && !target.isRemoved(by: .removeMessage("other")))
+        precondition(target.isRemoved(by: .clear(login: nil)) && target.isRemoved(by: .clear(login: "reader")))
+        precondition(!target.isRemoved(by: .clear(login: "other")) && !target.isRemoved(by: .message(message)))
+        let malformed = TwitchChatMessage(id: "bad id", login: "reader", displayName: "", color: nil, body: "Hello")
+        precondition(ChatReplyTarget(malformed) == nil)
+    }
+
     static func chatCatalogues() {
         let input = "@id=badge;badges=moderator/1,subscriber/12,invalid/,moderator/1 :reader!user@host PRIVMSG #fixture :Hello"
         guard case .message(let message)? = TwitchChatMessages.parse(input, channel: "fixture").first else {
@@ -333,6 +345,7 @@ import CoreGraphics
         await chatBurstDelivery()
         chatRichText()
         chatCatalogues()
+        replyTarget()
         playerZoomGeometry()
         let suite = "dev.streamside.quality-models-fixture"
         let defaults = UserDefaults(suiteName: suite)!; defaults.removePersistentDomain(forName: suite)

@@ -408,6 +408,7 @@ private struct ChatReadingFixture: View {
     @State private var infoProgress = 0.0
     private let channel = FollowedChannel(username: "fixture", displayName: "Fixture channel")
     private let clock = StreamClock()
+    @State private var reply: ChatReplyTarget?
 
     nonisolated private static func fixtureCatalogue() -> ChatCheerCatalogue {
         var catalogue = ChatCheerCatalogue()
@@ -557,9 +558,13 @@ private struct ChatReadingFixture: View {
                                  avatars: [1: UIImage(systemName: "person.crop.circle.fill")].compactMapValues { $0 },
                                  requestAvatars: { _ in }, dismissKeyboard: { composerFocused = false },
                                  catalogue: Self.fixtureCatalogue(), emotes: Self.thirdParty,
-                                 artwork: displayedArtwork, artworkActive: true))
-            ChatComposer(available: true, focus: $composerFocused) { text in
-                guard text == "Hello chat this is a longer fixture message that should wrap onto several lines while keeping the composer compact." else { return .rejected }
+                                 artwork: displayedArtwork, artworkActive: true, onReply: { message in
+                                     reply = ChatReplyTarget(message)
+                                     composerFocused = true
+                                 }))
+            ChatComposer(available: true, focus: $composerFocused, reply: $reply) { text, parentID in
+                guard text == "Hello chat this is a longer fixture message that should wrap onto several lines while keeping the composer compact.",
+                      parentID == "66" else { return .rejected }
                 deliveryPending = true
                 // Hold the synthetic server reply until the test has inspected
                 // the sending state, so CI timing does not hide that state.

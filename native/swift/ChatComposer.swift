@@ -9,11 +9,17 @@ enum ChatDelivery {
 struct ChatComposer: View {
     let available: Bool
     let focus: FocusState<Bool>.Binding
-    let send: @MainActor (String) async -> ChatDelivery
+    @Binding var reply: ChatReplyTarget?
+    let send: @MainActor (String, String?) async -> ChatDelivery
+
+    private struct Draft {
+        let text: String
+        let reply: ChatReplyTarget?
+    }
     @State private var draft = ""
     @State private var feedback: String?
-    @State private var recoverableDraft: String?
-    @State private var submittedDraft: String?
+    @State private var recoverableDraft: Draft?
+    @State private var submittedDraft: Draft?
     @State private var editedWhileSending = false
     @State private var sending: Task<Void, Never>?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -31,9 +37,9 @@ struct ChatComposer: View {
             if let note = tooLong ? "Messages can be up to 500 characters." : feedback {
                 HStack {
                     Text(note).foregroundStyle(.secondary).accessibilityIdentifier("chat.send-status")
-                    if let recoverableDraft, draft.isEmpty, available, sending == nil {
+                    if let recoverableDraft, draft.isEmpty, reply == nil, available, sending == nil {
                         Button("Restore draft") {
-                            draft = recoverableDraft
+                            restore(recoverableDraft)
                             self.recoverableDraft = nil
                             feedback = nil
                         }
@@ -72,18 +78,25 @@ struct ChatComposer: View {
             else if recoverableDraft == nil { feedback = nil }
         })
         return HStack(alignment: .bottom, spacing: 8) {
-            TextField(available ? "Send a message" : "Chat is unavailable", text: draftInput, axis: .vertical)
-                .lineLimit(1...3)
-                .focused(focus)
-                .textFieldStyle(.plain)
-                .submitLabel(.send)
-                .onSubmit { submit() }
-                .padding(.horizontal, 16)
-                .padding(.vertical, 10)
-                .frame(minHeight: 44)
-                .disabled(!available)
-                .accessibilityIdentifier("chat.message-input")
-                .modifier(ChatComposerSurface(shape: RoundedRectangle(cornerRadius: 22, style: .continuous), interactive: false))
+            VStack(spacing: 0) {
+                if let reply {
+                    replyStrip(reply)
+                    Divider().padding(.horizontal, 14)
+                }
+                TextField(available ? "Send a message" : "Chat is unavailable", text: draftInput, axis: .vertical)
+                    .lineLimit(1...3)
+                    .focused(focus)
+                    .textFieldStyle(.plain)
+                    .submitLabel(.send)
+                    .onSubmit { submit() }
+                    .padding(.horizontal, 16)
+                    .padding(.vertical, 10)
+                    .frame(minHeight: 44)
+                    .disabled(!available)
+                    .accessibilityIdentifier("chat.message-input")
+            }
+            .modifier(ChatComposerSurface(shape: RoundedRectangle(cornerRadius: 22, style: .continuous), interactive: false))
+            .animation(reduceMotion ? nil : .easeInOut(duration: 0.2), value: reply != nil)
 
             if showSend {
                 Button(action: submit) {
@@ -117,16 +130,56 @@ struct ChatComposer: View {
         .animation(.easeOut(duration: reduceMotion ? 0.16 : 0.25), value: showSend)
     }
 
+    private func replyStrip(_ target: ChatReplyTarget) -> some View {
+        HStack(spacing: 8) {
+            Image(systemName: "arrowshape.turn.up.left.fill")
+                .foregroundStyle(Color.accentColor)
+                .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 2) {
+                Text("Replying to \(target.author)")
+                    .font(.caption.weight(.semibold))
+                    .lineLimit(1)
+                    .accessibilityIdentifier("chat.reply.author")
+                Text(verbatim: target.excerpt)
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+                    .accessibilityIdentifier("chat.reply.excerpt")
+            }
+            Spacer(minLength: 0)
+            Button {
+                reply = nil
+            } label: {
+                Image(systemName: "xmark")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(.secondary)
+                    .frame(width: 44, height: 44)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Cancel reply")
+            .accessibilityIdentifier("chat.reply.cancel")
+        }
+        .padding(.leading, 14)
+    }
+
+    private func restore(_ submitted: Draft) {
+        draft = submitted.text
+        reply = submitted.reply
+    }
+
     private func submit() {
         let text = message
         guard available, sending == nil, !text.isEmpty, text.utf16.count <= 500 else { return }
         feedback = nil
         recoverableDraft = nil
-        submittedDraft = draft
+        let target = reply
+        submittedDraft = Draft(text: draft, reply: target)
         editedWhileSending = false
         draft = ""
+        reply = nil
         sending = Task {
-            let result = await send(text)
+            let result = await send(text, target?.id)
             guard !Task.isCancelled else { return }
             finishSend(result)
         }
@@ -140,7 +193,7 @@ struct ChatComposer: View {
         case .sent: break
         case .rejected:
             feedback = "Twitch didn’t accept this message."
-            if !editedWhileSending, let submitted { draft = submitted }
+            if !editedWhileSending, reply == nil, let submitted { restore(submitted) }
             else { recoverableDraft = submitted }
         case .unconfirmed:
             // Twitch may have posted the message even without a receipt.

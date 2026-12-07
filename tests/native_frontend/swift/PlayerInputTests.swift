@@ -275,6 +275,8 @@ final class PlayerInputTests: XCTestCase {
         wait(readPosition, label: "Paused away from live edge", timeout: 15)
         let pill = app.buttons["chat.catch-up"]
         XCTAssertFalse(pill.exists, "Scrolling alone must not show a notification")
+        let cancelReply = app.buttons["chat.reply.cancel"]
+        XCTAssertFalse(cancelReply.exists, "A vertical drag must not select a chat reply")
 
         let receive = app.buttons["Receive 3 messages"]
         receive.tap()
@@ -382,6 +384,25 @@ final class PlayerInputTests: XCTestCase {
         XCTAssertEqual(XCTWaiter.wait(for: [dismissedKeyboard], timeout: 5), .completed)
         if keyboardWasVisible { assertDismissed(keyboard) }
         XCTAssertEqual(input.value as? String, wrappedDraft, "Dismissal keeps the complete wrapped draft")
+
+        func swipeToReply() {
+            let bounds = app.frame
+            let message = subsequent.frame
+            let origin = app.coordinate(withNormalizedOffset: CGVector(dx: 0, dy: 0))
+            let y = message.midY - bounds.minY
+            let leading = origin.withOffset(CGVector(dx: 70, dy: y))
+            let trailing = origin.withOffset(CGVector(dx: 200, dy: y))
+            leading.press(forDuration: 0.08, thenDragTo: trailing)
+            XCTAssertTrue(cancelReply.waitForExistence(timeout: 10))
+            wait(app.staticTexts["chat.reply.author"], label: "Replying to Reader")
+            wait(app.staticTexts["chat.reply.excerpt"], label: "Message 66")
+        }
+        swipeToReply()
+        cancelReply.tap()
+        assertDismissed(cancelReply)
+        XCTAssertEqual(input.value as? String, wrappedDraft, "Cancel reply preserves the draft")
+        swipeToReply()
+
         let buttonSize = send.frame.size
         send.press(forDuration: 0.6)
         let loading = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == %@", "Sending"), object: send)
@@ -397,6 +418,9 @@ final class PlayerInputTests: XCTestCase {
         XCTAssertEqual(send.frame.height, buttonSize.height, accuracy: 1)
         app.buttons["Confirm delivery"].tap()
         assertDismissed(send)
+        assertDismissed(cancelReply)
+        chat.tap() // Replying focuses the composer. Restore the reading viewport.
+        print("CHAT_REPLY PASS: directional swipe, correct parent and excerpt, cancel keeps draft, one confirmed reply")
         XCTAssertEqual(receive.value as? String, "Animated variable-aspect artwork ready")
         receive.tap()
         // After composer dismissal the viewport can still change while

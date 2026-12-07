@@ -296,7 +296,29 @@ static id SW map_chat(const void *value,void *context CTX) {
     return result?:failed();
 }
 
-id ssn_chat_send_request(id channel,id message) {
+/* Apollo's single-payload nullable .some uses tag 0 and two empty
+ * cases. The concrete String nullable stays two words for this donor. */
+static bool chat_reply_parent(id parentID,Words2 *out) {
+    if(!parentID)return none_value(string_type,sizeof(*out),out);
+    if(!kind(parentID,"NSString")||!num(parentID,"length")||num(parentID,"length")>64)return false;
+    GenericMeta nullable=(void*)ssn_resolve("$s9ApolloAPI15GraphQLNullableOMa");
+    if(!nullable||!sized(string_type,sizeof(*out)))return false;
+    Response type=nullable(0,string_type);
+    if(type.state||!sized(type.value,sizeof(*out)))return false;
+    const uintptr_t *w=vw(string_type);
+    StoreTag store=(StoreTag)w[7];
+    GetTag get=(GetTag)w[6];
+    if(!store||!get)return false;
+
+    Words2 value=from_string(parentID);
+    *out=value;
+    store(out,0,2,string_type);
+    if(out->a==value.a&&out->b==value.b&&get(out,2,string_type)==0)return true;
+    destroy(&value,string_type);
+    return false;
+}
+
+id ssn_chat_send_request(id channel,id message,id parentID) {
     if(!ssn_playback_authorized()||!initialize()||
        !kind(channel,"NSString")||!num(channel,"length")||num(channel,"length")>32||
        !kind(message,"NSString")||!num(message,"length")||num(message,"length")>500)return nil;
@@ -321,7 +343,7 @@ id ssn_chat_send_request(id channel,id message) {
     }
 
     _Alignas(16) Words2 nonce={0},reply={0};
-    if(!none_value(string_type,16,&nonce)||!none_value(string_type,16,&reply))return nil;
+    if(!none_value(string_type,16,&nonce)||!chat_reply_parent(parentID,&reply))return nil;
     Words2 channel_id=from_string(channel),body=from_string(message);
     uintptr_t query=make(input(channel_id.a,channel_id.b,body.a,body.b,nonce.a,nonce.b,reply.a,reply.b),query_type);
     Words2 client=client_getter(graph);

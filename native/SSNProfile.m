@@ -154,13 +154,16 @@ id ssn_chat_send_result(id object) {
     }
     return self;
 }
-- (instancetype)initWithChatChannelID:(NSString *)channelID message:(NSString *)message {
+- (instancetype)initWithChatChannelID:(NSString *)channelID message:(NSString *)message replyToMessageID:(NSString *)parentID {
     if((self=[super init])) {
         [self prepareOperation:5]; // Chat writes are excluded from profile diagnostics.
         NSCharacterSet *nonDigits=[[NSCharacterSet characterSetWithCharactersInString:@"0123456789"] invertedSet];
+        NSCharacterSet *invalidMessageID=[[NSCharacterSet characterSetWithCharactersInString:@"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_-"] invertedSet];
+        BOOL validParent=!parentID||(parentID.length&&parentID.length<=64&&
+            [parentID rangeOfCharacterFromSet:invalidMessageID].location==NSNotFound);
         if(channelID.length&&channelID.length<=32&&[channelID rangeOfCharacterFromSet:nonDigits].location==NSNotFound&&
-           message.length&&message.length<=500&&ssn_playback_authorized())
-            _promise=ssn_chat_send_request(channelID,message);
+           message.length&&message.length<=500&&validParent&&ssn_playback_authorized())
+            _promise=ssn_chat_send_request(channelID,message,parentID);
         if(!_promise)_phase=2;
     }
     return self;

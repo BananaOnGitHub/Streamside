@@ -42,8 +42,10 @@ id ssn_chat_badge_request(id channel,bool global) {
     requests++;
     return [FakeProfile new];
 }
-id ssn_chat_send_request(id channel,id message) {
+static NSString *expectedParentID;
+id ssn_chat_send_request(id channel,id message,id parentID) {
     NSCAssert(authorized&&[channel isEqual:@"123"]&&[message isEqual:@"Hello chat"],@"Authorized chat write targets the active room");
+    NSCAssert(parentID==expectedParentID||[parentID isEqual:expectedParentID],@"The exact reply parent reaches the native request");
     requests++;
     return [FakeProfile new];
 }
@@ -150,10 +152,10 @@ int main(void) { @autoreleasepool {
     NSCAssert(r.phase==2&&requests==before+1,@"Invalid broadcaster never requests badges");[r release];
 
     before=requests;
-    r=[[SSNProfileRequest alloc] initWithChatChannelID:@"invalid" message:@"Hello chat"];
+    r=[[SSNProfileRequest alloc] initWithChatChannelID:@"invalid" message:@"Hello chat" replyToMessageID:nil];
     NSCAssert(r.phase==2&&requests==before,@"Invalid channel never submits a chat write");[r release];
     authorized=NO;
-    r=[[SSNProfileRequest alloc] initWithChatChannelID:@"123" message:@"Hello chat"];
+    r=[[SSNProfileRequest alloc] initWithChatChannelID:@"123" message:@"Hello chat" replyToMessageID:nil];
     NSCAssert(r.phase==2&&requests==before,@"Signed-out chat never submits a write");[r release];
 
     NSDictionary *sent=@{@"sendChatMessage":@{@"message":@{@"id":@"fixture-id"},@"dropReason":NSNull.null}};
@@ -162,11 +164,18 @@ int main(void) { @autoreleasepool {
     NSCAssert([rejected[@"sent"] isEqual:@NO]&&[rejected count]==1,@"Drop reason stays inside the native bridge");[rejected release];
     NSCAssert(!ssn_chat_send_result(@{@"sendChatMessage":NSNull.null}),@"No delivery confirmation without the result payload");
     authorized=YES;pending=YES;value=ssn_chat_send_result(sent);
-    r=[[SSNProfileRequest alloc] initWithChatChannelID:@"123" message:@"Hello chat"];
+    r=[[SSNProfileRequest alloc] initWithChatChannelID:@"123" message:@"Hello chat" replyToMessageID:nil];
     [r poll];NSCAssert(r.phase==0,@"Pending write never claims delivery");
     pending=NO;[r poll];
     NSCAssert(r.phase==1&&[r.result[@"sent"] isEqual:@YES]&&r.result.count==1,@"Only the confirmed status crosses the bridge");
     NSCAssert(requests==before+1,@"One chat submission");
+    [r release];
+    r=[[SSNProfileRequest alloc] initWithChatChannelID:@"123" message:@"Hello chat" replyToMessageID:@"invalid id"];
+    NSCAssert(r.phase==2&&requests==before+1,@"An invalid parent never sends a plain message instead");[r release];
+    expectedParentID=@"e6b7c3d1-4d2a-432e-93b4-2adcbff0a672";
+    r=[[SSNProfileRequest alloc] initWithChatChannelID:@"123" message:@"Hello chat" replyToMessageID:expectedParentID];
+    [r poll];
+    NSCAssert(r.phase==1&&requests==before+2,@"One reply with the selected parent");
     [r release];[value release];value=nil;
     [identity release];identity=nil;
     for(unsigned op=0;op<5;op++) NSCAssert(stages[op][SSN_PROFILE_STARTED]>0&&stages[op][SSN_PROFILE_COMPLETED]==1,@"Each native operation reports request and completion");

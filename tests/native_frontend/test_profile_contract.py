@@ -3,7 +3,7 @@ import copy
 import struct
 import unittest
 from unicorn import Uc,UC_ARCH_ARM64,UC_MODE_ARM,UC_HOOK_CODE
-from unicorn.arm64_const import UC_ARM64_REG_X0,UC_ARM64_REG_X1,UC_ARM64_REG_X2,UC_ARM64_REG_X3,UC_ARM64_REG_X8,UC_ARM64_REG_X20,UC_ARM64_REG_X30,UC_ARM64_REG_PC,UC_ARM64_REG_SP
+from unicorn.arm64_const import UC_ARM64_REG_X0,UC_ARM64_REG_X1,UC_ARM64_REG_X2,UC_ARM64_REG_X3,UC_ARM64_REG_X8,UC_ARM64_REG_X20,UC_ARM64_REG_X23,UC_ARM64_REG_X30,UC_ARM64_REG_PC,UC_ARM64_REG_SP
 import test_feed_contract as feed
 from probes import file_offset
 from validate import validate_abi,chained_fixup_locations
@@ -36,6 +36,59 @@ class ProfileContract(unittest.TestCase):
         for offset,value,width in [(32,33,1),(40,44,8),(48,55,1),(56,66,8),(64,77,8),(72,88,8),(80,99,1)]:
             self.assertEqual(int.from_bytes(u.mem_read(allocated+offset,width),'little'),value)
         self.assertEqual(u.reg_read(UC_ARM64_REG_X0),allocated)
+    def test_actual_chat_input_pairs_reply_id_with_native_field(self):
+        image = 'TwitchGraphQLAPI'
+        vm = self.machine(image)
+        data = self.images[image][1]
+        start, end, allocation = 0x9bb4b4, 0x9bb638, 0x4000100
+        offset = file_offset(data, start)
+        vm.mem_write(start, data[offset:offset + end - start])
+        args = [11,22,33,44,55,66,77,88]
+        for index, arg in enumerate(args):
+            vm.reg_write(UC_ARM64_REG_X0 + index, arg)
+
+        reply_fields = []
+        runtime = {0xa3da8: 0x4000500, 0xa7f84c: allocation, 0x371b84: 0x4000600,
+                   0xa4150: 0x4000700, 0xa7f8a0: 0, 0xa7f7b0: 0}
+        def intercept(machine, pc, size, unused):
+            if pc not in runtime:
+                return
+            if pc == 0xa4150:
+                self.assertEqual(machine.reg_read(UC_ARM64_REG_X0), allocation)
+                nonce = struct.unpack('<2Q', machine.mem_read(allocation + 0xa0, 16))
+                key_length, key, first, second = struct.unpack('<4Q', machine.mem_read(allocation + 0xc8, 32))
+                reply_fields.append((nonce, key_length & 0xff, (key & ((1 << 63) - 1)) + 32, first, second))
+            machine.reg_write(UC_ARM64_REG_X0, runtime[pc])
+            machine.reg_write(UC_ARM64_REG_PC, machine.reg_read(UC_ARM64_REG_X30))
+
+        vm.hook_add(UC_HOOK_CODE, intercept)
+        vm.emu_start(start, 0x4200000, count=150)
+        self.assertEqual(reply_fields, [((55,66), 20, 0xbec4f0, 77, 88)])
+        key_offset = file_offset(data, reply_fields[0][2])
+        self.assertEqual(data[key_offset:key_offset + 21], b'replyParentMessageID\x00')
+        self.assertEqual(vm.reg_read(UC_ARM64_REG_X0), 0x4000700)
+
+    def test_apollo_some_uses_payload_witness_tag_zero_with_two_empty_cases(self):
+        image = 'ApolloAPI'
+        vm = self.machine(image)
+        data = self.images[image][1]
+        start, end = 0xcf78, 0xcf94
+        offset = file_offset(data, start)
+        vm.mem_write(start, data[offset:offset + end - start])
+        metadata, table, callback, out = 0x4000100, 0x4000300, 0x4000400, 0x4000500
+        vm.mem_write(metadata - 8, struct.pack('<Q', table))
+        vm.mem_write(table + 56, struct.pack('<Q', callback))
+        vm.reg_write(UC_ARM64_REG_X20, metadata)
+        vm.reg_write(UC_ARM64_REG_X23, out)
+        calls = []
+        def intercept(machine, pc, size, unused):
+            if pc == callback:
+                calls.append([machine.reg_read(UC_ARM64_REG_X0 + i) for i in range(4)])
+                machine.reg_write(UC_ARM64_REG_PC, machine.reg_read(UC_ARM64_REG_X30))
+        vm.hook_add(UC_HOOK_CODE, intercept)
+        vm.emu_start(start, end, count=30)
+        self.assertEqual(calls, [[out, 0, 2, metadata]])
+
     def test_badge_query_allocators_use_exact_swift_context(self):
         for name, size in [('17GlobalBadgesQueryCACycfC',16),('20BroadcastBadgesQueryC6userIDACSS_tcfC',32)]:
             with self.subTest(query=name):

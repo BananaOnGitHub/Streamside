@@ -9,7 +9,8 @@ struct TheatreChat: View {
     @StateObject private var art = ChatArtworkStore()
     @AppStorage(ChatPreferences.thirdPartyEmotesKey) private var thirdPartyEmotes = true
     let canSend: Bool
-    let send: @MainActor (String) async -> ChatDelivery
+    let send: @MainActor (String, String?) async -> ChatDelivery
+    @State private var reply: ChatReplyTarget?
     let editingChanged: (Bool) -> Void
     @State private var status: TwitchGuestChat.Status = .connecting
     @State private var connectionID = UUID()
@@ -20,7 +21,7 @@ struct TheatreChat: View {
 
     init(channel: String?, channelID: String, session: TheatreChatSession,
          images: ChannelImageCache, resolveAvatar: @escaping ChatAvatars.Resolver,
-         canSend: Bool, send: @escaping @MainActor (String) async -> ChatDelivery,
+         canSend: Bool, send: @escaping @MainActor (String, String?) async -> ChatDelivery,
          resolveCheers: @escaping @MainActor () async -> ChatCheerCatalogue,
          resolveBadges: @escaping @MainActor () async -> (ChatBadgeCatalogue, Bool),
          editingChanged: @escaping (Bool) -> Void) {
@@ -42,8 +43,9 @@ struct TheatreChat: View {
                                  dismissKeyboard: { composerFocused = false }, catalogue: session.cheers ?? ChatCheerCatalogue(),
                                  catalogueReady: session.cheers != nil, emotes: thirdPartyEmotes ? session.emotes : nil,
                                  badges: session.badges, artwork: art.images, failedArtwork: art.failed,
-                                 requestArtwork: art.update, artworkActive: channel != nil)
-            ChatComposer(available: canSend, focus: $composerFocused, send: send)
+                                 requestArtwork: art.update, artworkActive: channel != nil,
+                                 onReply: canSend ? selectReply : nil)
+            ChatComposer(available: canSend, focus: $composerFocused, reply: $reply, send: send)
                 .layoutPriority(1)
         }
         .onAppear {
@@ -51,6 +53,7 @@ struct TheatreChat: View {
             art.setActive(channel != nil)
         }
         .onChange(of: channel) { avatars.setActive($0 != nil); art.setActive($0 != nil) }
+        .onChange(of: canSend) { if !$0 { reply = nil } }
         .onChange(of: composerFocused) { editingChanged($0) }
         .onDisappear { avatars.setActive(false); art.setActive(false); editingChanged(false) }
         .task(id: channel) {
@@ -81,9 +84,17 @@ struct TheatreChat: View {
                 case .status(let next): if next != status { status = next }
                 case .events(let events):
                     withTransaction(Transaction(animation: nil)) { session.timeline.apply(events) }
+                    if let target = reply, events.contains(where: target.isRemoved(by:)) { reply = nil }
                 }
             }
         }
+    }
+
+    private func selectReply(_ message: TwitchChatMessage) {
+        guard canSend, session.timeline.messages.contains(where: { $0.id == message.id }),
+              let target = ChatReplyTarget(message) else { return }
+        reply = target
+        composerFocused = true
     }
 
     private var statusText: String {
@@ -148,6 +159,8 @@ struct StreamChatTranscript: View {
     var failedArtwork: Set<ChatArtworkRequest> = []
     var requestArtwork: ([ChatArtworkRequest]) -> Void = { _ in }
     var artworkActive = false
+    var onReply: ((TwitchChatMessage) -> Void)?
+    @State private var replySwipe = ChatReplySwipeCoordinator()
     @Environment(\.colorScheme) private var colorScheme
     @State private var visibleRowIDs = Set<String>()
     @State private var richParts = ChatRichTextMemo()
@@ -283,11 +296,19 @@ struct StreamChatTranscript: View {
         ForEach(timeline.messages) { message in
             VStack(alignment: .leading, spacing: 5) {
                 if message.id == timeline.firstNewMessageID { unreadMarker }
-                row(message)
-                    .modifier(FirstChatterHighlight(active: message.isFirstMessage))
+                if let onReply {
+                    highlightedRow(message)
+                        .modifier(ChatReplySwipe(coordinator: replySwipe, messageID: message.id) { onReply(message) })
+                } else {
+                    highlightedRow(message)
+                }
             }
             .id(message.id)
         }
+    }
+
+    private func highlightedRow(_ message: TwitchChatMessage) -> some View {
+        row(message).modifier(FirstChatterHighlight(active: message.isFirstMessage))
     }
 
     private func requestRecentAvatars() {

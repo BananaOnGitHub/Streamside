@@ -20,6 +20,29 @@ struct TwitchChatMessage: Identifiable, Equatable, Sendable {
     }
 }
 
+struct ChatReplyTarget: Equatable, Sendable {
+    let id: String
+    let author: String
+    let excerpt: String
+    private let login: String
+
+    init?(_ message: TwitchChatMessage) {
+        guard message.id.utf8.count <= 64, ChatRichText.validID(message.id) else { return nil }
+        id = message.id
+        author = message.author
+        excerpt = String(message.body.prefix(160))
+        login = message.login
+    }
+
+    func isRemoved(by event: TwitchChatEvent) -> Bool {
+        switch event {
+        case .removeMessage(let id): return id == self.id
+        case .clear(let login): return login == nil || login == self.login
+        default: return false
+        }
+    }
+}
+
 enum TwitchChatEvent: Equatable, Sendable {
     case welcome, joined, unavailable, reconnect
     case ping(String)

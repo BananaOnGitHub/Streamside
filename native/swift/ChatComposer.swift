@@ -25,6 +25,14 @@ struct ChatComposer: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
 
+    init(available: Bool, focus: FocusState<Bool>.Binding, reply: Binding<ChatReplyTarget?>,
+         send: @escaping @MainActor (String, String?) async -> ChatDelivery) {
+        self.available = available
+        self.focus = focus
+        self._reply = reply
+        self.send = send
+    }
+
     private var message: String {
         draft.trimmingCharacters(in: .whitespacesAndNewlines)
             .components(separatedBy: .newlines).joined(separator: " ")

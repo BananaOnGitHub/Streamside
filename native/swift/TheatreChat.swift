@@ -36,17 +36,39 @@ struct TheatreChat: View {
         _avatars = StateObject(wrappedValue: ChatAvatars(cache: images, resolve: resolveAvatar))
     }
 
+    private var replyAction: (@MainActor (TwitchChatMessage) -> Void)? {
+        guard canSend else { return nil }
+        return { message in selectReply(message) }
+    }
+
+    private var transcript: StreamChatTranscript {
+        StreamChatTranscript(
+            timeline: $session.timeline,
+            statusText: statusText,
+            listening: status == .listening,
+            avatars: avatars.images,
+            requestAvatars: avatars.updateVisible,
+            dismissKeyboard: { composerFocused = false },
+            catalogue: session.cheers ?? ChatCheerCatalogue(),
+            catalogueReady: session.cheers != nil,
+            emotes: thirdPartyEmotes ? session.emotes : nil,
+            badges: session.badges,
+            artwork: art.images,
+            failedArtwork: art.failed,
+            requestArtwork: art.update,
+            artworkActive: channel != nil,
+            onReply: replyAction
+        )
+    }
+
+    private var composer: ChatComposer {
+        ChatComposer(available: canSend, focus: $composerFocused, reply: $reply, send: send)
+    }
+
     var body: some View {
         VStack(spacing: 0) {
-            StreamChatTranscript(timeline: $session.timeline, statusText: statusText, listening: status == .listening,
-                                 avatars: avatars.images, requestAvatars: avatars.updateVisible,
-                                 dismissKeyboard: { composerFocused = false }, catalogue: session.cheers ?? ChatCheerCatalogue(),
-                                 catalogueReady: session.cheers != nil, emotes: thirdPartyEmotes ? session.emotes : nil,
-                                 badges: session.badges, artwork: art.images, failedArtwork: art.failed,
-                                 requestArtwork: art.update, artworkActive: channel != nil,
-                                 onReply: canSend ? selectReply : nil)
-            ChatComposer(available: canSend, focus: $composerFocused, reply: $reply, send: send)
-                .layoutPriority(1)
+            transcript
+            composer.layoutPriority(1)
         }
         .onAppear {
             avatars.setActive(channel != nil)
@@ -74,17 +96,22 @@ struct TheatreChat: View {
                 session.badgesLoaded = complete
             }
         }
-        .task(id: channel) {
-            let id = UUID()
-            connectionID = id
-            guard let channel else { return }
-            await TwitchGuestChat.listen(channel: channel) { update in
-                guard connectionID == id, !session.retired, !Task.isCancelled else { return }
-                switch update {
-                case .status(let next): if next != status { status = next }
-                case .events(let events):
-                    withTransaction(Transaction(animation: nil)) { session.timeline.apply(events) }
-                    if let target = reply, events.contains(where: target.isRemoved(by:)) { reply = nil }
+        .task(id: channel) { await listenForChat() }
+    }
+
+    private func listenForChat() async {
+        let id = UUID()
+        connectionID = id
+        guard let channel else { return }
+        await TwitchGuestChat.listen(channel: channel) { update in
+            guard connectionID == id, !session.retired, !Task.isCancelled else { return }
+            switch update {
+            case .status(let next):
+                if next != status { status = next }
+            case .events(let events):
+                withTransaction(Transaction(animation: nil)) { session.timeline.apply(events) }
+                if let target = reply, events.contains(where: { target.isRemoved(by: $0) }) {
+                    reply = nil
                 }
             }
         }
@@ -159,7 +186,7 @@ struct StreamChatTranscript: View {
     var failedArtwork: Set<ChatArtworkRequest> = []
     var requestArtwork: ([ChatArtworkRequest]) -> Void = { _ in }
     var artworkActive = false
-    var onReply: ((TwitchChatMessage) -> Void)?
+    var onReply: (@MainActor (TwitchChatMessage) -> Void)? = nil
     @State private var replySwipe = ChatReplySwipeCoordinator()
     @Environment(\.colorScheme) private var colorScheme
     @State private var visibleRowIDs = Set<String>()

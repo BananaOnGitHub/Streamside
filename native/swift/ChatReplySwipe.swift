@@ -87,8 +87,8 @@ final class ChatReplySwipeCoordinator: NSObject, UIGestureRecognizerDelegate {
 struct ChatReplySwipeRegion: UIViewRepresentable {
     let coordinator: ChatReplySwipeCoordinator
     let messageID: String
-    let onProgress: (CGFloat) -> Void
-    let onReply: () -> Void
+    let onProgress: @MainActor (CGFloat) -> Void
+    let onReply: @MainActor () -> Void
 
     func makeUIView(context: Context) -> Marker {
         let view = Marker()
@@ -112,8 +112,8 @@ struct ChatReplySwipeRegion: UIViewRepresentable {
     final class Marker: UIView {
         weak var owner: ChatReplySwipeCoordinator?
         var messageID: String?
-        var onProgress: ((CGFloat) -> Void)?
-        var onReply: (() -> Void)?
+        var onProgress: (@MainActor (CGFloat) -> Void)?
+        var onReply: (@MainActor () -> Void)?
 
         override func didMoveToWindow() {
             super.didMoveToWindow()
@@ -126,7 +126,7 @@ struct ChatReplySwipeRegion: UIViewRepresentable {
 struct ChatReplySwipe: ViewModifier {
     let coordinator: ChatReplySwipeCoordinator
     let messageID: String
-    let reply: () -> Void
+    let reply: @MainActor () -> Void
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var distance: CGFloat = 0
 
@@ -151,6 +151,6 @@ struct ChatReplySwipe: ViewModifier {
                 }, onReply: reply)
                 .accessibilityHidden(true)
             }
-            .accessibilityAction(named: "Reply", reply)
+            .accessibilityAction(named: Text("Reply")) { reply() }
     }
 }

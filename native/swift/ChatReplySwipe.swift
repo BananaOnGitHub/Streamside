@@ -151,6 +151,21 @@ struct ChatReplySwipe: ViewModifier {
                 }, onReply: reply)
                 .accessibilityHidden(true)
             }
-            .accessibilityAction(named: Text("Reply")) { reply() }
+    }
+}
+
+// Put the VoiceOver action on the message's existing semantic element.
+// Attaching it to the gesture wrapper folds the avatar and padding into
+// the text element's accessibility frame.
+struct ChatReplyAccessibility: ViewModifier {
+    let message: TwitchChatMessage
+    let onReply: (@MainActor (TwitchChatMessage) -> Void)?
+
+    @ViewBuilder func body(content: Content) -> some View {
+        if let onReply {
+            content.accessibilityAction(named: Text("Reply")) { onReply(message) }
+        } else {
+            content
+        }
     }
 }

@@ -415,6 +415,7 @@ struct StreamChatTranscript: View {
         } ?? .primary
         let author = Text(verbatim: message.author).bold().foregroundColor(color)
         let rowBadges = badges.artwork(for: message.badges)
+        let replyAction = ChatReplyAccessibility(message: message, onReply: onReply)
         return HStack(alignment: .top, spacing: 6) {
             if !rowBadges.isEmpty { ChatBadgeStrip(badges: rowBadges, images: artwork) }
             avatar(message.userID.flatMap { avatars[$0] })
@@ -434,18 +435,21 @@ struct StreamChatTranscript: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .accessibilityElement(children: .ignore)
                     .accessibilityLabel(Text(verbatim: label))
+                    .modifier(replyAction)
             } else if parts.contains(where: { $0.artwork != nil }) {
                 ChatRichRow(author: message.author, authorColor: color, parts: parts, images: artwork,
                             failed: failedArtwork, animate: artworkActive && isArtworkVisible(message.id))
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .accessibilityElement(children: .ignore)
                     .accessibilityLabel(Text(verbatim: label))
+                    .modifier(replyAction)
             } else {
                 Text("\(author): \(Text(verbatim: message.body))")
                     .font(.subheadline)
+                    .accessibilityLabel(Text(verbatim: label))
+                    .modifier(replyAction)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .fixedSize(horizontal: false, vertical: true)
-                    .accessibilityLabel(Text(verbatim: label))
             }
         }
     }
